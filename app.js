@@ -98,7 +98,9 @@
       const res = await fetch('/api/streams', keyToUse
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: keyToUse }) }
         : {});
+      console.log('[auth] /api/streams status:', res.status, keyToUse ? '(with passkey)' : '(no passkey)');
       if (res.status === 401) {
+        if (passkey) alert('Invalid passkey (server returned 401).');
         showAuthModal();
         return false;
       }
@@ -112,7 +114,8 @@
         }
       }
     } catch (e) {
-      console.log('Vercel API not reachable in static mode, using local config.');
+      console.error('[auth] /api/streams request failed:', e);
+      if (passkey) alert('Could not reach /api/streams: ' + e.message);
     }
     return false;
   }
@@ -140,8 +143,10 @@
 
     async function attemptUnlock() {
       const key = input ? input.value.trim() : '';
-      if (!key) return;
+      console.log('[auth] Unlock clicked, passkey length:', key.length);
+      if (!key) { alert('Please enter a passkey.'); return; }
       const success = await loadSecureStreams(key);
+      console.log('[auth] Unlock result:', success ? 'granted' : 'denied');
       if (success) {
         toast('Access granted. Initializing streams...');
         buildTiles();
@@ -1007,11 +1012,11 @@
       }
     });
 
-    // Settings Modal
-    $('#settingsBtn').addEventListener('click', openSettings);
-    $('#closeSettingsBtn').addEventListener('click', closeSettings);
-    $('#saveSettingsBtn').addEventListener('click', saveSettings);
-    $('#resetSettingsBtn').addEventListener('click', resetSettings);
+    // Settings Modal (removed in production by checkVercelProduction, hence ?.)
+    $('#settingsBtn')?.addEventListener('click', openSettings);
+    $('#closeSettingsBtn')?.addEventListener('click', closeSettings);
+    $('#saveSettingsBtn')?.addEventListener('click', saveSettings);
+    $('#resetSettingsBtn')?.addEventListener('click', resetSettings);
 
     // Vercel Deployment Helpers
     const copyJsonBtn = $('#copyVercelJsonBtn');
@@ -1119,7 +1124,7 @@
   }
 
   function closeSettings() {
-    $('#settingsModal').classList.add('hidden');
+    $('#settingsModal')?.classList.add('hidden');
   }
 
   function saveSettings() {
