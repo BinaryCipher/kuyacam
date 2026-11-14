@@ -1,7 +1,7 @@
-// Cloudflare Pages adapter: runs the Vercel handler in api/streams.js unchanged.
-import handler from '../../api/streams.js';
+// Cloudflare Worker: serves /api/streams via the Vercel handler in api/streams.js; static files come from [assets].
+import handler from './api/streams.js';
 
-export async function onRequest({ request, env }) {
+async function streams(request, env) {
   Object.assign(process.env, env); // handler reads secrets from process.env
   const url = new URL(request.url);
   const req = {
@@ -21,3 +21,10 @@ export async function onRequest({ request, env }) {
   };
   return handler(req, res);
 }
+
+export default {
+  fetch(request, env) {
+    if (new URL(request.url).pathname === '/api/streams') return streams(request, env);
+    return env.ASSETS.fetch(request);
+  }
+};
