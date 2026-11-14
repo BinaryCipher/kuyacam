@@ -1,0 +1,1198 @@
+/**
+ * Kuya Cam · Multi-Cam Monitor Controller
+ * Clean, lightweight, professional CCTV multi-camera player.
+ * Native support for MPEG-DASH (.mpd) with ClearKey DRM (KID:KEY) using Google Shaka Player.
+ * Swapped: Cam 1 & 4, Cam 2 & 3. Option to hide Cam 4.
+ * Features: Video Zoom & Pan, Web Audio API Audio Boost (up to 300%).
+ */
+
+(() => {
+  const DEFAULT_STATE = {
+    layout: 'grid', // 'grid', 'top', 'side', 'duo', 'single'
+    main: 0,        // Index of main camera (0-3)
+    fit: 'contain', // 'contain' or 'cover'
+    solo: true,     // Solo audio: unmuting one camera mutes the others
+    hideCam4: false,// Option to hide Cam 4
+    globalBoost: 1.0// Audio boost multiplier: 1.0, 1.5, 2.0, 3.0
+  };
+
+  const store = {
+    getState() {
+      try { return JSON.parse(localStorage.getItem('kuyacam_state') || 'null'); } catch (e) { return null; }
+    },
+    setState(val) {
+      try { localStorage.setItem('kuyacam_state', JSON.stringify(val)); } catch (e) {}
+    },
+    getCams() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('kuyacam_cams') || 'null');
+        // Auto-migrate if stored version has old unswapped order
+        if (saved && Array.isArray(saved) && saved.length === 4 && saved[0].name === "MAIN LIVE") {
+          localStorage.removeItem('kuyacam_cams');
+          return JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+        }
+        return saved;
+      } catch (e) {
+        return null;
+      }
+    },
+    setCams(val) {
+      try { localStorage.setItem('kuyacam_cams', JSON.stringify(val)); } catch (e) {}
+    }
+  };
+
+  const state = Object.assign({}, DEFAULT_STATE, store.getState() || {});
+  let cams = store.getCams() || JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+
+  const $ = selector => document.querySelector(selector);
+  const $$ = selector => document.querySelectorAll(selector);
+
+  const grid = $('#grid');
+  const players = []; // Array of { player, video, tile, ready, err, cam, z: {s, x, y}, gainNode, boost }
+  let audioCtx = null;
+
+  // Web Audio Context Singleton
+  function getAudioContext() {
+    if (!audioCtx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (AudioContextClass) {
+        audioCtx = new AudioContextClass();
+      }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  // Toast Notification
+  let toastTimer;
+  function toast(msg) {
+    const el = $('#toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+  }
+
+  // Philippine Standard Time Clock
+  function updateClock() {
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour12: false });
+    const dateStr = now.toLocaleDateString('en-US', { timeZone: 'Asia/Manila', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    
+    const clockEl = $('#clock');
+    const dateEl = $('#date');
+    if (clockEl) clockEl.textContent = timeStr;
+    if (dateEl) dateEl.textContent = dateStr;
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  // Load Secure Stream Configuration from Vercel Serverless Function
+  async function loadSecureStreams(passkey = '') {
+    try {
+      const headers = {};
+      const keyToUse = passkey || sessionStorage.getItem('kuyacam_passkey') || '';
+      if (keyToUse) headers['x-stream-key'] = keyToUse;
+
+      const res = await fetch('/api/streams', { headers });
+      if (res.status === 401) {
+        showAuthModal();
+        return false;
+      }
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.cams && Array.isArray(data.cams) && data.cams.length > 0) {
+          cams = data.cams;
+          if (keyToUse) sessionStorage.setItem('kuyacam_passkey', keyToUse);
+          hideAuthModal();
+          return true;
+        }
+      }
+    } catch (e) {
+      console.log('Vercel API not reachable in static mode, using local config.');
+    }
+    return false;
+  }
+
+  function showAuthModal() {
+    const modal = $('#authModal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      const input = $('#viewerPasskeyInput');
+      if (input) { input.value = ''; input.focus(); }
+    }
+  }
+
+  function hideAuthModal() {
+    const modal = $('#authModal');
+    if (modal) modal.classList.add('hidden');
+    const err = $('#authErrorMsg');
+    if (err) err.style.display = 'none';
+  }
+
+  function wireAuthEvents() {
+    const submitBtn = $('#submitPasskeyBtn');
+    const input = $('#viewerPasskeyInput');
+    const err = $('#authErrorMsg');
+
+    async function attemptUnlock() {
+      const key = input ? input.value.trim() : '';
+      if (!key) return;
+      const success = await loadSecureStreams(key);
+      if (success) {
+        toast('Access granted. Initializing streams...');
+        buildTiles();
+        applyLayout();
+      } else {
+        if (err) err.style.display = 'block';
+      }
+    }
+
+    if (submitBtn) submitBtn.addEventListener('click', attemptUnlock);
+    if (input) {
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') attemptUnlock();
+      });
+    }
+  }
+
+  // Detect if hosted on Vercel / Production and permanently remove Settings
+  function checkVercelProduction() {
+    const isLocal = window.location.hostname === 'localhost' ||
+                    window.location.hostname === '127.0.0.1' ||
+                    window.location.protocol === 'file:';
+
+    // When hosted on Vercel or production: Settings is permanently disabled and removed
+    if (!isLocal) {
+      document.body.classList.add('is-prod');
+      const settingsBtn = $('#settingsBtn');
+      if (settingsBtn) settingsBtn.remove();
+      const modal = $('#settingsModal');
+      if (modal) modal.remove();
+    }
+  }
+
+  // Initialize Shaka Player & Build Tiles
+  async function init() {
+    shaka.polyfill.installAll();
+    if (!shaka.Player.isBrowserSupported()) {
+      toast('Shaka Player not supported in this browser.');
+      return;
+    }
+
+    // Hide Settings when hosted on Vercel
+    checkVercelProduction();
+
+    // Try fetching secure stream config from Vercel API endpoint
+    await loadSecureStreams();
+
+    buildTiles();
+    applyLayout();
+    wireHeaderEvents();
+    wireKeyboard();
+    wireAuthEvents();
+  }
+
+  // Build the 4 Camera Surveillance Tiles
+  function buildTiles() {
+    grid.innerHTML = '';
+    destroyPlayers();
+
+    cams.forEach((cam, index) => {
+      const tile = document.createElement('div');
+      tile.className = `tile ${index === state.main ? 'main selected' : ''}`;
+      tile.id = `tile-${index}`;
+      tile.dataset.index = index;
+
+      tile.innerHTML = `
+        <div class="video-wrap">
+          <video id="video-${index}" playsinline ${index === state.main ? '' : 'muted'} class="${state.fit === 'cover' ? 'fit-cover' : ''}"></video>
+        </div>
+
+        <div class="overlay-msg" id="loading-${index}">
+          <b>CONNECTING CAM ${cam.number}</b>
+          <span style="font-size:10px;">${cam.name}</span>
+        </div>
+
+        <div class="osd">
+          <div class="l">
+            <span class="dot"></span>
+            <span class="camno">CAM ${cam.number}</span>
+            <span class="camname">${cam.name}</span>
+            <span class="badge live">LIVE</span>
+            <span class="badge zoom" id="zoom-badge-${index}" style="display:none;">1.0×</span>
+            <span class="badge boost" id="boost-badge-${index}" style="display:none;">BOOST 200%</span>
+            ${cam.kid && cam.key ? '<span class="badge drm" title="ClearKey DRM Protected">DRM</span>' : ''}
+          </div>
+          <div class="r">
+            <span id="stats-${index}">--</span>
+            <small>${cam.description || ''}</small>
+          </div>
+        </div>
+
+        <span class="muteflag" id="muteflag-${index}">MUTED</span>
+
+        <div class="bar">
+          <div class="grp">
+            <button class="mute-btn" data-index="${index}">UNMUTE</button>
+            <button class="solo-btn" data-index="${index}">SOLO</button>
+            <button class="boost-btn" data-index="${index}" title="Toggle Audio Boost (1x / 1.5x / 2x / 3x)">⚡ 1x</button>
+          </div>
+          <div class="grp">
+            <button class="zout-btn" data-index="${index}" title="Zoom out (−)">−</button>
+            <button class="z0-btn" data-index="${index}" title="Reset zoom (Double click)">1.0×</button>
+            <button class="zin-btn" data-index="${index}" title="Zoom in (+)">+</button>
+            ${index === 3 ? '<button class="hide-cam4-tile-btn" title="Hide this camera">HIDE</button>' : ''}
+            <button class="reload-btn" data-index="${index}" title="Reload Feed">↻</button>
+            <button class="main-btn" data-index="${index}" title="Set as Main Camera">FOCUS</button>
+          </div>
+        </div>
+      `;
+
+      grid.appendChild(tile);
+
+      // Click tile to select as main camera
+      tile.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        if (tile.dragged) return; // Ignore selection if user was panning
+        setMainCam(index);
+      });
+
+      // Initialize Shaka Player on this video
+      const video = tile.querySelector('video');
+      const player = new shaka.Player();
+      player.attach(video);
+
+      players[index] = {
+        player,
+        video,
+        tile,
+        ready: false,
+        err: false,
+        cam,
+        z: { s: 1.0, x: 0, y: 0 },
+        gainNode: null,
+        boost: state.globalBoost || 1.0
+      };
+
+      // Attach Zoom & Pan Handlers
+      attachZoomAndPan(tile, index);
+
+      loadStream(index);
+    });
+
+    // Append draggable layout dividers
+    const sideDivider = document.createElement('div');
+    sideDivider.id = 'sideDivider';
+    sideDivider.title = 'Drag left/right to resize Side Layout (Double-click to reset)';
+    grid.appendChild(sideDivider);
+
+    const topDivider = document.createElement('div');
+    topDivider.id = 'topDivider';
+    topDivider.title = 'Drag up/down to resize Top Layout (Double-click to reset)';
+    grid.appendChild(topDivider);
+
+    wireDividerDrag();
+    wireTileBarEvents();
+    updateMuteUI();
+    updateGlobalBoostUI();
+  }
+
+  // Draggable Layout Dividers (Side & Top)
+  function wireDividerDrag() {
+    const sideDivider = $('#sideDivider');
+    const topDivider = $('#topDivider');
+
+    // Load saved split ratios
+    const savedSideRatio = parseFloat(localStorage.getItem('kuyacam_side_ratio')) || 75;
+    const savedTopRatio = parseFloat(localStorage.getItem('kuyacam_top_ratio')) || 72;
+    grid.style.setProperty('--side-ratio', `${savedSideRatio}%`);
+    grid.style.setProperty('--top-ratio', `${savedTopRatio}%`);
+
+    // Vertical Divider for Side Layout
+    if (sideDivider) {
+      let isDraggingSide = false;
+
+      sideDivider.addEventListener('pointerdown', e => {
+        isDraggingSide = true;
+        sideDivider.classList.add('dragging');
+        try { sideDivider.setPointerCapture(e.pointerId); } catch {}
+        document.body.style.cursor = 'col-resize';
+      });
+
+      const onPointerMoveSide = e => {
+        if (!isDraggingSide) return;
+        const gridRect = grid.getBoundingClientRect();
+        const currentX = e.clientX - gridRect.left;
+        let ratio = (currentX / gridRect.width) * 100;
+        ratio = Math.max(30, Math.min(85, ratio));
+        grid.style.setProperty('--side-ratio', `${ratio.toFixed(1)}%`);
+      };
+
+      const stopDragSide = e => {
+        if (isDraggingSide) {
+          isDraggingSide = false;
+          sideDivider.classList.remove('dragging');
+          document.body.style.cursor = '';
+          try { sideDivider.releasePointerCapture(e.pointerId); } catch {}
+          const finalRatio = parseFloat(grid.style.getPropertyValue('--side-ratio')) || 75;
+          localStorage.setItem('kuyacam_side_ratio', finalRatio);
+          toast(`Side Split: ${finalRatio.toFixed(0)}% / ${(100 - finalRatio).toFixed(0)}%`);
+        }
+      };
+
+      sideDivider.addEventListener('pointermove', onPointerMoveSide);
+      sideDivider.addEventListener('pointerup', stopDragSide);
+      sideDivider.addEventListener('pointercancel', stopDragSide);
+      window.addEventListener('pointermove', onPointerMoveSide);
+      window.addEventListener('pointerup', stopDragSide);
+
+      // Double-click to reset side ratio to 75%
+      sideDivider.addEventListener('dblclick', () => {
+        grid.style.setProperty('--side-ratio', '75%');
+        localStorage.setItem('kuyacam_side_ratio', 75);
+        toast('Side Split Reset: 75% / 25%');
+      });
+    }
+
+    // Horizontal Divider for Top Layout
+    if (topDivider) {
+      let isDraggingTop = false;
+
+      topDivider.addEventListener('pointerdown', e => {
+        isDraggingTop = true;
+        topDivider.classList.add('dragging');
+        try { topDivider.setPointerCapture(e.pointerId); } catch {}
+        document.body.style.cursor = 'row-resize';
+      });
+
+      const onPointerMoveTop = e => {
+        if (!isDraggingTop) return;
+        const gridRect = grid.getBoundingClientRect();
+        const currentY = e.clientY - gridRect.top;
+        let ratio = (currentY / gridRect.height) * 100;
+        ratio = Math.max(30, Math.min(85, ratio));
+        grid.style.setProperty('--top-ratio', `${ratio.toFixed(1)}%`);
+      };
+
+      const stopDragTop = e => {
+        if (isDraggingTop) {
+          isDraggingTop = false;
+          topDivider.classList.remove('dragging');
+          document.body.style.cursor = '';
+          try { topDivider.releasePointerCapture(e.pointerId); } catch {}
+          const finalRatio = parseFloat(grid.style.getPropertyValue('--top-ratio')) || 72;
+          localStorage.setItem('kuyacam_top_ratio', finalRatio);
+          toast(`Top Split: ${finalRatio.toFixed(0)}% / ${(100 - finalRatio).toFixed(0)}%`);
+        }
+      };
+
+      topDivider.addEventListener('pointermove', onPointerMoveTop);
+      topDivider.addEventListener('pointerup', stopDragTop);
+      topDivider.addEventListener('pointercancel', stopDragTop);
+      window.addEventListener('pointermove', onPointerMoveTop);
+      window.addEventListener('pointerup', stopDragTop);
+
+      // Double-click to reset top ratio to 72%
+      topDivider.addEventListener('dblclick', () => {
+        grid.style.setProperty('--top-ratio', '72%');
+        localStorage.setItem('kuyacam_top_ratio', 72);
+        toast('Top Split Reset: 72% / 28%');
+      });
+    }
+  }
+
+  // Zoom & Pan Handler Attachment
+  function attachZoomAndPan(tile, index) {
+    const p = players[index];
+    let isDragging = false;
+    let startX = 0;
+    let startY = 0;
+    let origX = 0;
+    let origY = 0;
+
+    // Mouse Wheel Zoom centered on cursor
+    tile.addEventListener('wheel', e => {
+      e.preventDefault();
+      const rect = tile.getBoundingClientRect();
+      const relX = e.clientX - rect.left - rect.width / 2;
+      const relY = e.clientY - rect.top - rect.height / 2;
+      const factor = e.deltaY < 0 ? 1.2 : 0.83;
+      zoomAt(index, p.z.s * factor, relX, relY);
+    }, { passive: false });
+
+    // Pointer Drag to Pan (when zoomed)
+    tile.addEventListener('pointerdown', e => {
+      if (e.target.closest('button')) return;
+      tile.dragged = false;
+      if (p.z.s > 1.01) {
+        isDragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        origX = p.z.x;
+        origY = p.z.y;
+        try { tile.setPointerCapture(e.pointerId); } catch {}
+        tile.classList.add('panning');
+      }
+    });
+
+    tile.addEventListener('pointermove', e => {
+      if (isDragging && p.z.s > 1.01) {
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+          tile.dragged = true;
+        }
+        p.z.x = origX + dx;
+        p.z.y = origY + dy;
+        applyZoom(p);
+      }
+    });
+
+    const endDrag = (e) => {
+      if (isDragging) {
+        isDragging = false;
+        tile.classList.remove('panning');
+        try { tile.releasePointerCapture(e.pointerId); } catch {}
+      }
+    };
+
+    tile.addEventListener('pointerup', endDrag);
+    tile.addEventListener('pointercancel', endDrag);
+
+    // Double-click toggle: zoom 2x or reset
+    tile.addEventListener('dblclick', e => {
+      if (e.target.closest('button')) return;
+      if (p.z.s > 1.01) {
+        zoomReset(index);
+        toast(`Cam ${cams[index].number} zoom reset`);
+      } else {
+        const rect = tile.getBoundingClientRect();
+        const relX = e.clientX - rect.left - rect.width / 2;
+        const relY = e.clientY - rect.top - rect.height / 2;
+        zoomAt(index, 2.0, relX, relY);
+        toast(`Cam ${cams[index].number} zoomed 2.0×`);
+      }
+    });
+  }
+
+  // Zoom Core Functions
+  function zoomAt(index, newScale, relX = 0, relY = 0) {
+    const p = players[index];
+    if (!p) return;
+    const oldScale = p.z.s;
+    const s = Math.max(1.0, Math.min(6.0, newScale));
+
+    if (s <= 1.01) {
+      p.z.s = 1.0;
+      p.z.x = 0;
+      p.z.y = 0;
+    } else {
+      p.z.x = relX - (relX - p.z.x) * (s / oldScale);
+      p.z.y = relY - (relY - p.z.y) * (s / oldScale);
+      p.z.s = s;
+    }
+    applyZoom(p);
+  }
+
+  function zoomBy(index, factor) {
+    const p = players[index];
+    if (!p) return;
+    zoomAt(index, p.z.s * factor, 0, 0);
+  }
+
+  function zoomReset(index) {
+    const p = players[index];
+    if (!p) return;
+    p.z = { s: 1.0, x: 0, y: 0 };
+    applyZoom(p);
+  }
+
+  function applyZoom(p) {
+    const video = p.video;
+    const tile = p.tile;
+    if (!video || !tile) return;
+
+    if (p.z.s <= 1.01) {
+      p.z.s = 1.0;
+      p.z.x = 0;
+      p.z.y = 0;
+      video.style.transform = '';
+      tile.classList.remove('zoomed');
+    } else {
+      // Constrain panning within boundary
+      const rect = tile.getBoundingClientRect();
+      const maxX = (rect.width * (p.z.s - 1)) / 2;
+      const maxY = (rect.height * (p.z.s - 1)) / 2;
+      p.z.x = Math.max(-maxX, Math.min(maxX, p.z.x));
+      p.z.y = Math.max(-maxY, Math.min(maxY, p.z.y));
+
+      video.style.transform = `translate(${p.z.x}px, ${p.z.y}px) scale(${p.z.s})`;
+      tile.classList.add('zoomed');
+    }
+
+    // Update tile bar zoom button and OSD badge
+    const z0Btn = tile.querySelector('.z0-btn');
+    const zoomBadge = tile.querySelector(`#zoom-badge-${p.cam.index}`);
+
+    if (z0Btn) {
+      z0Btn.textContent = `${p.z.s.toFixed(1)}×`;
+      z0Btn.classList.toggle('on', p.z.s > 1.01);
+    }
+    if (zoomBadge) {
+      if (p.z.s > 1.01) {
+        zoomBadge.textContent = `${p.z.s.toFixed(1)}×`;
+        zoomBadge.style.display = 'inline-block';
+      } else {
+        zoomBadge.style.display = 'none';
+      }
+    }
+
+    // If main camera, update header zoom button
+    if (p.cam.index === state.main) {
+      const headerZoomResetBtn = $('#zoomResetBtn');
+      if (headerZoomResetBtn) {
+        headerZoomResetBtn.textContent = `${p.z.s.toFixed(1)}×`;
+        headerZoomResetBtn.classList.toggle('on', p.z.s > 1.01);
+      }
+    }
+  }
+
+  // Audio Boost Core Functions (Web Audio API: 1x, 3x, 6x, 10x)
+  function getNextBoost(current) {
+    if (current < 2.9) return 3.0;
+    if (current < 5.9) return 6.0;
+    if (current < 9.9) return 10.0;
+    return 1.0;
+  }
+
+  function applyAudioBoost(p, factor) {
+    p.boost = factor;
+    try {
+      const ctx = getAudioContext();
+      if (ctx && !p.gainNode && p.video) {
+        const source = ctx.createMediaElementSource(p.video);
+        const gainNode = ctx.createGain();
+        
+        // Dynamics compressor acts as a soft limiter to prevent distortion at 6x and 10x
+        if (!p.compressor) {
+          const compressor = ctx.createDynamicsCompressor();
+          compressor.threshold.setValueAtTime(-6, ctx.currentTime);
+          compressor.ratio.setValueAtTime(12, ctx.currentTime);
+          compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+          compressor.release.setValueAtTime(0.25, ctx.currentTime);
+          p.compressor = compressor;
+        }
+        
+        source.connect(gainNode);
+        gainNode.connect(p.compressor);
+        p.compressor.connect(ctx.destination);
+        p.gainNode = gainNode;
+      }
+      if (p.gainNode) {
+        p.gainNode.gain.value = factor;
+      }
+    } catch (err) {
+      console.warn('Audio boost WebAudio node notice:', err);
+    }
+
+    // Update tile boost button and badge
+    const boostBtn = p.tile.querySelector('.boost-btn');
+    const boostBadge = p.tile.querySelector(`#boost-badge-${p.cam.index}`);
+
+    if (boostBtn) {
+      boostBtn.textContent = `⚡ ${factor}x`;
+      boostBtn.classList.toggle('boosted', factor > 1.0);
+    }
+    if (boostBadge) {
+      if (factor > 1.0) {
+        boostBadge.textContent = `⚡ ${factor}x BOOST`;
+        boostBadge.style.display = 'inline-block';
+      } else {
+        boostBadge.style.display = 'none';
+      }
+    }
+  }
+
+  function cycleCamBoost(index) {
+    const p = players[index];
+    if (!p) return;
+    const current = p.boost || 1.0;
+    const next = getNextBoost(current);
+
+    applyAudioBoost(p, next);
+    toast(`Cam ${cams[index].number} Volume Boost: ${next}x ${next === 10 ? '(Max)' : ''}`);
+  }
+
+  function cycleGlobalBoost() {
+    const next = getNextBoost(state.globalBoost || 1.0);
+    state.globalBoost = next;
+    store.setState(state);
+
+    players.forEach(p => {
+      if (p) applyAudioBoost(p, next);
+    });
+
+    updateGlobalBoostUI();
+    toast(`Global Volume Boost: ${next}x ${next === 10 ? '(Max)' : ''}`);
+  }
+
+  function updateGlobalBoostUI() {
+    const btn = $('#globalBoostBtn');
+    if (!btn) return;
+    btn.textContent = `⚡ ${state.globalBoost}x`;
+    btn.classList.toggle('boosted', state.globalBoost > 1.0);
+  }
+
+  // Configure DRM and Load Video Feed
+  async function loadStream(index) {
+    const p = players[index];
+    if (!p) return;
+
+    const cam = cams[index];
+    const loadingEl = $(`#loading-${index}`);
+    const statsEl = $(`#stats-${index}`);
+
+    if (loadingEl) loadingEl.classList.remove('hidden');
+
+    try {
+      // ClearKey DRM configuration
+      const drmConfig = {};
+      if (cam.kid && cam.key) {
+        const cleanKid = cam.kid.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+        const cleanKey = cam.key.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+        if (cleanKid && cleanKey) {
+          drmConfig.clearKeys = { [cleanKid]: cleanKey };
+        }
+      }
+
+      p.player.configure({
+        drm: drmConfig,
+        streaming: {
+          bufferingGoal: 8,
+          rebufferingGoal: 2,
+          bufferBehind: 20,
+          lowLatencyMode: true
+        }
+      });
+
+      // Load MPEG-DASH (.mpd) or HLS
+      await p.player.load(cam.url);
+      p.ready = true;
+      p.err = false;
+      if (loadingEl) loadingEl.classList.add('hidden');
+
+      // Attempt Play
+      p.video.muted = state.solo ? (index !== state.main) : p.video.muted;
+      try {
+        await p.video.play();
+      } catch (playErr) {
+        p.video.muted = true;
+        await p.video.play();
+      }
+
+      // Apply initial audio boost
+      applyAudioBoost(p, p.boost || state.globalBoost || 1.0);
+
+      // Track stats
+      p.player.addEventListener('adaptation', () => {
+        const tracks = p.player.getVariantTracks();
+        const active = tracks.find(t => t.active);
+        if (active && statsEl) {
+          statsEl.textContent = `${active.height || 'HD'}p · ${Math.round(active.bandwidth / 1000)}k`;
+        }
+      });
+
+    } catch (e) {
+      console.warn(`Camera ${cam.number} load error:`, e);
+      p.err = true;
+      if (loadingEl) {
+        loadingEl.innerHTML = `
+          <b style="color:var(--live);">CAM ${cam.number} OFFLINE</b>
+          <span style="font-size:10px;margin-top:4px;">Check URL or ClearKey</span>
+        `;
+      }
+    }
+  }
+
+  // Destroy all active player instances safely
+  function destroyPlayers() {
+    players.forEach(p => {
+      if (p && p.player) {
+        p.player.destroy().catch(() => {});
+      }
+    });
+    players.length = 0;
+  }
+
+  // Toggle Cam 4 visibility
+  function toggleCam4() {
+    state.hideCam4 = !state.hideCam4;
+    if (state.hideCam4 && state.main === 3) {
+      state.main = 0;
+    }
+    applyLayout();
+    toast(state.hideCam4 ? 'Cam 4 Hidden' : 'Cam 4 Visible');
+  }
+
+  // Layout switcher: 'grid', 'top', 'side', 'duo', 'single'
+  function applyLayout() {
+    grid.className = `layout-${state.layout} ${state.hideCam4 ? 'hide-cam4' : ''}`;
+
+    // Highlight active layout button
+    $$('#layoutGrp button').forEach(b => {
+      b.classList.toggle('on', b.dataset.layout === state.layout);
+    });
+
+    // Update Cam 4 toggle button in header
+    const toggleCam4Btn = $('#toggleCam4Btn');
+    const cam4SelectBtn = $('#cam4SelectBtn');
+    if (toggleCam4Btn) {
+      toggleCam4Btn.textContent = state.hideCam4 ? 'Cam 4: OFF' : 'Cam 4: ON';
+      toggleCam4Btn.classList.toggle('dimmed', state.hideCam4);
+      toggleCam4Btn.classList.toggle('on', !state.hideCam4);
+    }
+    if (cam4SelectBtn) {
+      cam4SelectBtn.classList.toggle('dimmed', state.hideCam4);
+    }
+
+    // Handle Cam 4 playback when hidden
+    const p4 = players[3];
+    if (p4 && p4.video) {
+      if (state.hideCam4) {
+        p4.video.muted = true;
+      }
+    }
+
+    // Update tile visibility based on layout and hideCam4
+    players.forEach((p, idx) => {
+      if (!p || !p.tile) return;
+
+      p.tile.classList.toggle('main', idx === state.main);
+      p.tile.classList.toggle('selected', idx === state.main);
+
+      if (idx === 3 && state.hideCam4) {
+        p.tile.classList.add('hidden-tile');
+        return;
+      }
+
+      if (state.layout === 'single') {
+        p.tile.classList.toggle('hidden-tile', idx !== state.main);
+      } else if (state.layout === 'duo') {
+        const availableIndices = state.hideCam4 ? [0, 1, 2] : [0, 1, 2, 3];
+        let second = (state.main + 1) % availableIndices.length;
+        if (second === state.main) second = (second + 1) % availableIndices.length;
+        p.tile.classList.toggle('hidden-tile', idx !== state.main && idx !== second);
+      } else {
+        p.tile.classList.remove('hidden-tile');
+      }
+    });
+
+    // Update cam group buttons in header
+    $$('#camGrp button').forEach(b => {
+      b.classList.toggle('on', +b.dataset.cam === state.main);
+    });
+
+    // Update header zoom button to reflect main camera
+    const mainP = players[state.main];
+    if (mainP) {
+      const headerZoomResetBtn = $('#zoomResetBtn');
+      if (headerZoomResetBtn) {
+        headerZoomResetBtn.textContent = `${mainP.z.s.toFixed(1)}×`;
+        headerZoomResetBtn.classList.toggle('on', mainP.z.s > 1.01);
+      }
+    }
+
+    store.setState(state);
+  }
+
+  // Set Main Camera
+  function setMainCam(index) {
+    if (index === 3 && state.hideCam4) {
+      toast('Cam 4 is currently hidden. Click "Cam 4: OFF" to show it.');
+      return;
+    }
+    state.main = index;
+    if (state.solo) {
+      players.forEach((p, i) => {
+        if (p && p.video) p.video.muted = (i !== index);
+      });
+      updateMuteUI();
+    }
+    applyLayout();
+    toast(`Main: Cam ${cams[index].number} (${cams[index].name})`);
+  }
+
+  // Audio Solo & Mute Coordination
+  function toggleMute(index) {
+    const p = players[index];
+    if (!p || !p.video) return;
+
+    // Wake up Web Audio context on user gesture
+    getAudioContext();
+
+    const willUnmute = p.video.muted;
+
+    if (state.solo && willUnmute) {
+      players.forEach((otherP, i) => {
+        if (otherP && otherP.video) {
+          otherP.video.muted = (i !== index);
+        }
+      });
+    } else {
+      p.video.muted = !p.video.muted;
+    }
+
+    updateMuteUI();
+  }
+
+  function updateMuteUI() {
+    players.forEach((p, i) => {
+      if (!p || !p.video) return;
+      const isMuted = p.video.muted;
+      const muteFlag = $(`#muteflag-${i}`);
+      const muteBtn = $(`#tile-${i} .mute-btn`);
+
+      if (muteFlag) muteFlag.style.display = isMuted ? 'block' : 'none';
+      if (muteBtn) {
+        muteBtn.textContent = isMuted ? 'UNMUTE' : 'MUTE';
+        muteBtn.classList.toggle('on', !isMuted);
+      }
+    });
+  }
+
+  // Wire tile hover controls
+  function wireTileBarEvents() {
+    $$('.mute-btn').forEach(btn => {
+      btn.addEventListener('click', () => toggleMute(+btn.dataset.index));
+    });
+
+    $$('.solo-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = +btn.dataset.index;
+        state.solo = true;
+        $('#soloBtn').classList.add('on');
+        setMainCam(idx);
+      });
+    });
+
+    $$('.boost-btn').forEach(btn => {
+      btn.addEventListener('click', () => cycleCamBoost(+btn.dataset.index));
+    });
+
+    $$('.zout-btn').forEach(btn => {
+      btn.addEventListener('click', () => zoomBy(+btn.dataset.index, 0.8));
+    });
+
+    $$('.z0-btn').forEach(btn => {
+      btn.addEventListener('click', () => zoomReset(+btn.dataset.index));
+    });
+
+    $$('.zin-btn').forEach(btn => {
+      btn.addEventListener('click', () => zoomBy(+btn.dataset.index, 1.25));
+    });
+
+    $$('.reload-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = +btn.dataset.index;
+        loadStream(idx);
+        toast(`Reloading Cam ${cams[idx].number}...`);
+      });
+    });
+
+    $$('.main-btn').forEach(btn => {
+      btn.addEventListener('click', () => setMainCam(+btn.dataset.index));
+    });
+
+    const hideCam4TileBtn = $('.hide-cam4-tile-btn');
+    if (hideCam4TileBtn) {
+      hideCam4TileBtn.addEventListener('click', () => toggleCam4());
+    }
+  }
+
+  // Wire header buttons
+  function wireHeaderEvents() {
+    // Auto-reveal header on mouse near top edge
+    let headerTimer;
+    window.addEventListener('mousemove', e => {
+      const header = $('header');
+      if (!header) return;
+      if (e.clientY <= 55) {
+        header.classList.add('show-header');
+        clearTimeout(headerTimer);
+      } else if (!header.matches(':hover') && !$('#settingsModal:not(.hidden)')) {
+        clearTimeout(headerTimer);
+        headerTimer = setTimeout(() => {
+          header.classList.remove('show-header');
+        }, 500);
+      }
+    });
+
+    $('header').addEventListener('mouseleave', () => {
+      const header = $('header');
+      if (header && !$('#settingsModal:not(.hidden)')) {
+        header.classList.remove('show-header');
+      }
+    });
+
+    // Layout switchers
+    $('#layoutGrp').addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      state.layout = btn.dataset.layout;
+      applyLayout();
+    });
+
+    // Cam 1-4 switchers in header
+    $('#camGrp').addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      setMainCam(+btn.dataset.cam);
+    });
+
+    // Toggle Cam 4 button in header
+    const toggleCam4Btn = $('#toggleCam4Btn');
+    if (toggleCam4Btn) {
+      toggleCam4Btn.addEventListener('click', toggleCam4);
+    }
+
+    // Audio Boost in header
+    const globalBoostBtn = $('#globalBoostBtn');
+    if (globalBoostBtn) {
+      globalBoostBtn.addEventListener('click', cycleGlobalBoost);
+    }
+
+    // Header Zoom buttons for Main camera
+    $('#zoomOutBtn').addEventListener('click', () => zoomBy(state.main, 0.8));
+    $('#zoomResetBtn').addEventListener('click', () => zoomReset(state.main));
+    $('#zoomInBtn').addEventListener('click', () => zoomBy(state.main, 1.25));
+
+    // Fit contain / cover
+    $('#fitBtn').addEventListener('click', () => {
+      state.fit = state.fit === 'contain' ? 'cover' : 'contain';
+      $('#fitBtn').textContent = state.fit;
+      $$('video').forEach(v => v.classList.toggle('fit-cover', state.fit === 'cover'));
+      store.setState(state);
+      toast(`Video Fit: ${state.fit}`);
+    });
+
+    // Audio All Off
+    $('#audioAllBtn').addEventListener('click', () => {
+      players.forEach(p => { if (p && p.video) p.video.muted = true; });
+      updateMuteUI();
+      toast('All Audio Muted');
+    });
+
+    // Audio Solo toggle
+    $('#soloBtn').addEventListener('click', () => {
+      state.solo = !state.solo;
+      $('#soloBtn').classList.toggle('on', state.solo);
+      store.setState(state);
+      if (state.solo) {
+        players.forEach((p, i) => { if (p && p.video) p.video.muted = (i !== state.main); });
+        updateMuteUI();
+      }
+      toast(state.solo ? 'Solo Audio: ON' : 'Solo Audio: OFF');
+    });
+
+    // Fullscreen
+    $('#fsBtn').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    });
+
+    // Settings Modal
+    $('#settingsBtn').addEventListener('click', openSettings);
+    $('#closeSettingsBtn').addEventListener('click', closeSettings);
+    $('#saveSettingsBtn').addEventListener('click', saveSettings);
+    $('#resetSettingsBtn').addEventListener('click', resetSettings);
+
+    // Vercel Deployment Helpers
+    const copyJsonBtn = $('#copyVercelJsonBtn');
+    if (copyJsonBtn) copyJsonBtn.addEventListener('click', copyVercelJson);
+
+    const encryptBtn = $('#encryptVercelBtn');
+    if (encryptBtn) encryptBtn.addEventListener('click', encryptForVercel);
+  }
+
+  function gatherCurrentSettings() {
+    const inputs = $$('#settingsCamList input[data-cam-idx]');
+    const updated = JSON.parse(JSON.stringify(cams));
+    inputs.forEach(input => {
+      const idx = +input.dataset.camIdx;
+      const field = input.dataset.field;
+      if (updated[idx]) {
+        updated[idx][field] = input.value.trim();
+      }
+    });
+    return updated;
+  }
+
+  function copyVercelJson() {
+    const current = gatherCurrentSettings();
+    const jsonStr = JSON.stringify(current);
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(jsonStr).then(() => {
+        alert('Copied STREAMS_CONFIG JSON to clipboard!\n\nTo configure in Vercel:\n1. Open your Vercel Project -> Settings -> Environment Variables\n2. Key: STREAMS_CONFIG\n3. Value: (Paste clipboard content)\n4. Click Save and Redeploy.');
+      }).catch(() => {
+        prompt('Copy this JSON and set as STREAMS_CONFIG in Vercel:', jsonStr);
+      });
+    } else {
+      prompt('Copy this JSON and set as STREAMS_CONFIG in Vercel:', jsonStr);
+    }
+  }
+
+  function encryptForVercel() {
+    const current = gatherCurrentSettings();
+    const jsonStr = JSON.stringify(current);
+    const defaultSecret = 'KuyaPass_' + Math.random().toString(36).substring(2, 10);
+    const secret = prompt('Enter a Master Secret Passphrase for AES-256 encryption (or use this generated one):', defaultSecret);
+    if (!secret) return;
+
+    if (typeof CryptoJS === 'undefined' || !CryptoJS.AES) {
+      toast('CryptoJS loading, please retry...');
+      return;
+    }
+
+    const encrypted = CryptoJS.AES.encrypt(jsonStr, secret).toString();
+    const output = `STREAMS_ENCRYPTED=${encrypted}\nSTREAMS_SECRET=${secret}`;
+
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(output).then(() => {
+        alert(`Encrypted successfully and copied to clipboard!\n\nSet these 2 Environment Variables in Vercel:\n\nKey 1: STREAMS_ENCRYPTED\nValue 1: ${encrypted}\n\nKey 2: STREAMS_SECRET\nValue 2: ${secret}\n\nYour stream manifests, KIDs, and KEYs will remain 100% encrypted and safe from git repositories.`);
+      }).catch(() => {
+        prompt('Copy these 2 variables to Vercel:', output);
+      });
+    } else {
+      prompt('Copy these 2 variables to Vercel:', output);
+    }
+  }
+
+  // Settings Modal Controller
+  function openSettings() {
+    const list = $('#settingsCamList');
+    list.innerHTML = '';
+
+    cams.forEach((cam, i) => {
+      const card = document.createElement('div');
+      card.className = 'cam-config-card';
+      card.innerHTML = `
+        <h4>
+          <span>CAM ${cam.number}: ${cam.name}</span>
+          <span style="color:var(--dim);font-size:10px;">ID: ${cam.id}</span>
+        </h4>
+        <div class="form-grid">
+          <div class="form-row">
+            <label>Camera Name</label>
+            <input type="text" value="${escapeHtml(cam.name)}" data-cam-idx="${i}" data-field="name" />
+          </div>
+          <div class="form-row">
+            <label>Location / Description</label>
+            <input type="text" value="${escapeHtml(cam.description || '')}" data-cam-idx="${i}" data-field="description" />
+          </div>
+        </div>
+        <div class="form-row">
+          <label>MPEG-DASH / HLS Manifest URL (.mpd / .m3u8)</label>
+          <input type="text" value="${escapeHtml(cam.url)}" data-cam-idx="${i}" data-field="url" />
+        </div>
+        <div class="form-grid">
+          <div class="form-row">
+            <label style="color:var(--accent);">ClearKey KID (Hex ID)</label>
+            <input type="text" placeholder="e.g. 4d670633e75d461186e8244c1d341736" value="${escapeHtml(cam.kid || '')}" data-cam-idx="${i}" data-field="kid" />
+          </div>
+          <div class="form-row">
+            <label style="color:var(--ok);">ClearKey KEY (Hex Key)</label>
+            <input type="text" placeholder="e.g. a3c1b9934293e1f52c2843813c352229" value="${escapeHtml(cam.key || '')}" data-cam-idx="${i}" data-field="key" />
+          </div>
+        </div>
+      `;
+      list.appendChild(card);
+    });
+
+    $('#settingsModal').classList.remove('hidden');
+  }
+
+  function closeSettings() {
+    $('#settingsModal').classList.add('hidden');
+  }
+
+  function saveSettings() {
+    const inputs = $$('#settingsCamList input[data-cam-idx]');
+    inputs.forEach(input => {
+      const idx = +input.dataset.camIdx;
+      const field = input.dataset.field;
+      if (cams[idx]) {
+        cams[idx][field] = input.value.trim();
+      }
+    });
+
+    store.setCams(cams);
+    closeSettings();
+    toast('Stream settings saved. Reloading...');
+    buildTiles();
+    applyLayout();
+  }
+
+  function resetSettings() {
+    if (confirm('Reset all 4 camera streams and ClearKey pairs to defaults?')) {
+      localStorage.removeItem('kuyacam_cams');
+      cams = JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+      openSettings();
+      toast('Reset to default stream configs');
+      buildTiles();
+      applyLayout();
+    }
+  }
+
+  // Keyboard Shortcuts
+  function wireKeyboard() {
+    window.addEventListener('keydown', e => {
+      if (e.target.matches('input, textarea')) return;
+      if (e.key === 'Escape') { closeSettings(); return; }
+      if (/^[1-4]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
+
+      const k = e.key.toLowerCase();
+      if (k === 'f') {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      } else if (k === 'm') {
+        toggleMute(state.main);
+      } else if (k === 'g') {
+        state.layout = 'grid'; applyLayout();
+      } else if (k === 't') {
+        state.layout = 'top'; applyLayout();
+      } else if (k === 's') {
+        state.layout = 'side'; applyLayout();
+      } else if (k === 'h') {
+        toggleCam4();
+      } else if (k === 'b') {
+        cycleCamBoost(state.main);
+      } else if (e.key === '+' || e.key === '=') {
+        zoomBy(state.main, 1.25);
+      } else if (e.key === '-') {
+        zoomBy(state.main, 0.8);
+      } else if (e.key === '0') {
+        zoomReset(state.main);
+      }
+    });
+  }
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  // Run on load
+  document.addEventListener('DOMContentLoaded', init);
+})();

@@ -1,0 +1,755 @@
+:root {
+  --bg: #000000;
+  --panel: #0b0b0c;
+  --line: #1f1f22;
+  --line2: #2c2c31;
+  --text: #d9d9de;
+  --dim: #7b7b85;
+  --accent: #ffd21f;
+  --live: #ff3b30;
+  --ok: #34c759;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #000000 !important;
+  color: var(--text);
+  font: 12px/1.4 var(--mono);
+  overflow: hidden;
+  user-select: none;
+}
+
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: #121215;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+button:hover {
+  border-color: var(--dim);
+  background: #1c1c22;
+}
+
+button.on, button.active {
+  border-color: #4a4a58;
+  color: #ffffff;
+  background: #1e1e26;
+  font-weight: 600;
+}
+
+button.boosted {
+  border-color: #f59e0b;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.2);
+  font-weight: 700;
+}
+
+button.dimmed {
+  opacity: 0.45;
+  text-decoration: line-through;
+  border-color: #333;
+}
+
+button:focus-visible, input:focus-visible {
+  outline: 1px solid #555;
+  outline-offset: 1px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  background: #000000;
+  position: relative;
+}
+
+/* Invisible Top Hover Trigger Zone */
+#topHoverTrigger {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 18px;
+  z-index: 48;
+  pointer-events: auto;
+}
+
+/* Neutral subtle top hint line */
+.top-hint-line {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+  z-index: 46;
+  pointer-events: none;
+  opacity: 0.5;
+  transition: opacity 0.2s ease;
+}
+
+/* 
+ * Top Bar (Header): Reverted to pure dark #0b0b0c
+ * Hidden by default, shows ONLY on mouse over the top of the screen!
+ */
+header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel) !important;
+  z-index: 50;
+  flex-wrap: wrap;
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.95);
+}
+
+#topHoverTrigger:hover ~ header,
+header:hover,
+header.show-header {
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.brand {
+  font-weight: 700;
+  letter-spacing: .08em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand .tag {
+  font-size: 10px;
+  color: #fff;
+  background: #272730;
+  border: 1px solid #3c3c48;
+  padding: 1px 6px;
+  border-radius: 2px;
+  letter-spacing: .1em;
+  font-weight: 700;
+}
+
+.grp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.grp .lbl {
+  color: var(--dim);
+  margin-right: 2px;
+  font-size: 11px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.clock {
+  font-weight: 500;
+  letter-spacing: .05em;
+  white-space: nowrap;
+  padding-right: 8px;
+  border-right: 1px solid var(--line2);
+}
+
+.clock small {
+  display: block;
+  color: var(--dim);
+  font-size: 10px;
+}
+
+/* Video Grid Area - Full 100vh height */
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  height: 100vh;
+  width: 100vw;
+  position: relative;
+  background: #000000;
+}
+
+#grid {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  padding: 3px;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: #000000;
+}
+
+/* Grid Layout Modes (4 Cameras) */
+#grid.layout-grid {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+#grid.layout-top {
+  --top-ratio: 72%;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: var(--top-ratio) 6px 1fr;
+}
+#grid.layout-top .tile.main {
+  grid-column: 1 / -1 !important;
+  grid-row: 1 !important;
+}
+#grid.layout-top .tile:not(.main) {
+  grid-row: 3 !important;
+}
+
+/* Side Layout with Resizable Divider */
+#grid.layout-side {
+  --side-ratio: 75%;
+  grid-template-columns: var(--side-ratio) 6px 1fr;
+  grid-template-rows: repeat(3, 1fr);
+}
+#grid.layout-side .tile.main {
+  grid-column: 1 !important;
+  grid-row: 1 / -1 !important;
+}
+#grid.layout-side .tile:not(.main) {
+  grid-column: 3 !important;
+}
+
+#grid.layout-duo {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr;
+}
+
+#grid.layout-single {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr;
+}
+
+/* Grid Layout Modes when Cam 4 is HIDDEN (3 Cameras) */
+#grid.hide-cam4.layout-grid {
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 1fr;
+}
+
+#grid.hide-cam4.layout-top {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: var(--top-ratio, 72%) 6px 1fr;
+}
+#grid.hide-cam4.layout-top .tile.main {
+  grid-column: 1 / -1 !important;
+  grid-row: 1 !important;
+}
+#grid.hide-cam4.layout-top .tile:not(.main) {
+  grid-row: 3 !important;
+}
+
+#grid.hide-cam4.layout-side {
+  grid-template-columns: var(--side-ratio, 75%) 6px 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+#grid.hide-cam4.layout-side .tile.main {
+  grid-column: 1 !important;
+  grid-row: 1 / -1 !important;
+}
+#grid.hide-cam4.layout-side .tile:not(.main) {
+  grid-column: 3 !important;
+}
+
+#grid.hide-cam4 #tile-3 {
+  display: none !important;
+}
+
+/* Draggable Vertical Divider for Side Layout */
+#sideDivider {
+  display: none;
+  grid-column: 2;
+  grid-row: 1 / -1;
+  background: #141418;
+  cursor: col-resize;
+  position: relative;
+  z-index: 25;
+  transition: background 0.15s ease;
+  user-select: none;
+  border-radius: 2px;
+}
+
+#sideDivider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 40px;
+  background: #3a3a46;
+  border-radius: 1px;
+  transition: background 0.15s ease, height 0.15s ease;
+}
+
+#sideDivider:hover,
+#sideDivider.dragging {
+  background: #252530;
+}
+
+#sideDivider:hover::after,
+#sideDivider.dragging::after {
+  background: #888899;
+  height: 60px;
+}
+
+#grid.layout-side #sideDivider {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Draggable Horizontal Divider for Top Layout */
+#topDivider {
+  display: none;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  background: #141418;
+  cursor: row-resize;
+  position: relative;
+  z-index: 25;
+  transition: background 0.15s ease;
+  user-select: none;
+  border-radius: 2px;
+}
+
+#topDivider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 2px;
+  background: #3a3a46;
+  border-radius: 1px;
+  transition: background 0.15s ease, width 0.15s ease;
+}
+
+#topDivider:hover,
+#topDivider.dragging {
+  background: #252530;
+}
+
+#topDivider:hover::after,
+#topDivider.dragging::after {
+  background: #888899;
+  width: 60px;
+}
+
+#grid.layout-top #topDivider {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 
+ * Camera Tiles - Subdued, neutral borders (NO YELLOW!)
+ */
+.tile {
+  position: relative;
+  background: #050506 !important;
+  border: 1px solid #1a1a20;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: none;
+  transition: border-color 0.18s ease;
+}
+
+.tile.main {
+  border-color: #2b2b36;
+}
+
+.tile.selected {
+  border-color: #3e3e4e;
+}
+
+.tile:hover {
+  border-color: #3e3e4e;
+}
+
+.tile.hidden-tile {
+  display: none !important;
+}
+
+.tile.zoomed {
+  cursor: grab;
+}
+
+.tile.panning {
+  cursor: grabbing !important;
+}
+
+/* Video Element */
+.video-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000 !important;
+  overflow: hidden;
+}
+
+video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000000 !important;
+  transform-origin: center center;
+  transition: transform 0.05s ease-out;
+  pointer-events: none;
+}
+
+video.fit-cover {
+  object-fit: cover !important;
+}
+
+/* 
+ * On-Screen Display (OSD): Camera Name, number, live dot
+ * HIDDEN BY DEFAULT -> Shows ONLY on mouse hover
+ * So video is completely pristine & clear of any text!
+ */
+.osd {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 8px 12px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0) 100%);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  z-index: 5;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.tile:hover .osd {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.osd .l {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.camno {
+  font-weight: 700;
+  color: #d1d5db;
+}
+
+.camname {
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  font-weight: 600;
+  color: #f3f4f6;
+}
+
+.badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--line2);
+  color: var(--dim);
+}
+
+.badge.live {
+  border-color: var(--live);
+  color: #fff;
+  background: var(--live);
+  font-weight: 700;
+}
+
+.badge.drm {
+  border-color: #8b5cf6;
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.2);
+}
+
+.badge.boost {
+  border-color: #f59e0b;
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.25);
+  font-weight: 700;
+}
+
+.badge.zoom {
+  border-color: #555566;
+  color: #e5e7eb;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+  animation: blink 1.2s steps(1) infinite;
+  display: inline-block;
+}
+
+@keyframes blink {
+  50% { opacity: .15; }
+}
+
+.osd .r {
+  text-align: right;
+  font-size: 11px;
+}
+
+.osd .r small {
+  display: block;
+  color: var(--dim);
+  font-size: 10px;
+}
+
+/* 
+ * Hover Control Bar
+ * HIDDEN BY DEFAULT -> Shows ONLY on mouse hover
+ */
+.bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 8px 12px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 40%, rgba(0, 0, 0, 0) 100%);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  z-index: 6;
+  pointer-events: auto;
+}
+
+.tile:hover .bar, .tile.showbar .bar {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Mute flag is hidden during normal playback */
+.muteflag {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  font-size: 10px;
+  color: var(--dim);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .2s ease;
+  z-index: 4;
+}
+
+.tile:hover .muteflag {
+  opacity: 0;
+}
+
+.bar button {
+  padding: 3px 6px;
+  font-size: 11px;
+  background: rgba(18, 18, 21, 0.85);
+}
+
+/* Loading & Error Overlays */
+.overlay-msg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.75);
+  color: var(--dim);
+  text-align: center;
+  padding: 16px;
+  z-index: 3;
+}
+
+.overlay-msg.hidden {
+  display: none !important;
+}
+
+.overlay-msg b {
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+/* Settings Modal */
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  padding: 16px;
+}
+
+.modal.hidden {
+  display: none !important;
+}
+
+.modal-content {
+  background: #0e0e12;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  width: min(640px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 20px 40px rgba(0,0,0,0.9);
+}
+
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 700;
+  letter-spacing: .05em;
+}
+
+.modal-body {
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cam-config-card {
+  border: 1px solid var(--line);
+  background: #050506;
+  border-radius: 3px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cam-config-card h4 {
+  margin: 0;
+  font-size: 12px;
+  color: #d1d5db;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.form-row label {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.form-row input {
+  background: #000;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+  padding: 5px 8px;
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.modal-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  background: rgba(17, 17, 17, 0.95);
+  border: 1px solid var(--line2);
+  padding: 6px 14px;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity .2s;
+  pointer-events: none;
+  z-index: 100;
+  color: #f3f4f6;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.8);
+}
+
+.toast.show {
+  opacity: 1;
+}
+
+@media (max-width: 900px) {
+  .clock { display: none; }
+  .grp .lbl { display: none; }
+}
+
+/* Production/Vercel: Hide Settings button and modal completely */
+body.is-prod #settingsBtn,
+body.is-prod #settingsModal {
+  display: none !important;
+}

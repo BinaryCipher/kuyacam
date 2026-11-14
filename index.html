@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Kuya Cam · Multi-Cam Monitor</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🟡</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  
+  <!-- Shaka Player CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/shaka-player/4.7.11/shaka-player.compiled.min.js"></script>
+
+  <!-- CryptoJS for AES Encryption/Decryption -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <div id="topHoverTrigger"></div>
+  <div class="top-hint-line"></div>
+  <header>
+    <div class="brand">KUYA CAM <span class="tag">MULTI-CAM</span></div>
+    
+    <div class="clock">
+      <span id="clock">--:--:--</span> PHT
+      <small id="date">—</small>
+    </div>
+
+    <div class="grp" id="layoutGrp">
+      <span class="lbl">Layout</span>
+      <button data-layout="grid" class="on">Grid</button>
+      <button data-layout="top">Top</button>
+      <button data-layout="side">Side</button>
+      <button data-layout="duo" title="2-Up side by side">2-Up</button>
+      <button data-layout="single">Single</button>
+    </div>
+
+    <div class="grp" id="camGrp">
+      <span class="lbl">Main</span>
+      <button data-cam="0" class="on">1</button>
+      <button data-cam="1">2</button>
+      <button data-cam="2">3</button>
+      <button data-cam="3" id="cam4SelectBtn">4</button>
+    </div>
+
+    <div class="grp">
+      <button id="toggleCam4Btn" title="Toggle Cam 4 visibility">Cam 4: ON</button>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">Audio</span>
+      <button id="audioAllBtn">ALL OFF</button>
+      <button id="soloBtn" class="on" title="Unmuting one camera mutes the others">Solo</button>
+      <button id="globalBoostBtn" title="Audio Boost (1x / 3x / 6x / 10x)">⚡ 1x</button>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">Zoom</span>
+      <button id="zoomOutBtn" title="Zoom out main cam (−)">−</button>
+      <button id="zoomResetBtn" title="Reset zoom main cam (0)">1.0×</button>
+      <button id="zoomInBtn" title="Zoom in main cam (+)">+</button>
+    </div>
+
+    <div class="grp">
+      <span class="lbl">Fit</span>
+      <button id="fitBtn">contain</button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="grp">
+      <button id="settingsBtn" title="Configure MPD URLs & ClearKey KID/KEY">⚙ Settings</button>
+      <button id="fsBtn" title="Fullscreen (F)">⛶</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <div id="grid" class="layout-grid">
+      <!-- 4 Camera Tiles populated dynamically by app.js -->
+    </div>
+  </div>
+</div>
+
+<!-- Stream Settings Modal -->
+<div id="settingsModal" class="modal hidden">
+  <div class="modal-content">
+    <div class="modal-head">
+      <span>⚙ STREAM SOURCES (MPEG-DASH / CLEARKEY DRM)</span>
+      <button id="closeSettingsBtn">✕</button>
+    </div>
+    
+    <!-- Vercel Deployment Helper Banner -->
+    <div style="padding: 10px 16px; background: #121218; border-bottom: 1px solid var(--line); font-size: 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+      <span style="color: var(--dim);">Deploying to Vercel? Export without saving in git:</span>
+      <div class="grp">
+        <button id="copyVercelJsonBtn" title="Copy as STREAMS_CONFIG for Vercel Environment Variables">📋 Copy JSON</button>
+        <button id="encryptVercelBtn" class="on" title="Generate AES-256 Encrypted Payload for Vercel">🔐 Encrypt for Vercel</button>
+      </div>
+    </div>
+
+    <div class="modal-body" id="settingsCamList">
+      <!-- Populated dynamically -->
+    </div>
+    <div class="modal-foot">
+      <button id="resetSettingsBtn">Reset Defaults</button>
+      <button id="saveSettingsBtn" class="on">Save & Apply</button>
+    </div>
+  </div>
+</div>
+
+<!-- Passkey Authentication Modal (For when VIEWER_PASSKEY is active) -->
+<div id="authModal" class="modal hidden">
+  <div class="modal-content" style="max-width: 360px;">
+    <div class="modal-head">
+      <span>🔒 PROTECTED MONITOR</span>
+    </div>
+    <div class="modal-body" style="gap: 12px; text-align: center; padding: 20px 16px;">
+      <p style="color: var(--dim); font-size: 11px; margin: 0;">Enter your Viewer Passkey to decrypt and view live camera feeds:</p>
+      <div class="form-row">
+        <input type="password" id="viewerPasskeyInput" placeholder="Enter passkey..." style="text-align: center; font-size: 13px; letter-spacing: 0.1em;" />
+      </div>
+      <p id="authErrorMsg" style="color: var(--live); font-size: 11px; margin: 0; display: none;">Invalid passkey. Access denied.</p>
+    </div>
+    <div class="modal-foot" style="justify-content: flex-end;">
+      <button id="submitPasskeyBtn" class="on">Unlock Feeds</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
