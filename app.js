@@ -93,11 +93,11 @@
   // Load Secure Stream Configuration from Vercel Serverless Function
   async function loadSecureStreams(passkey = '') {
     try {
-      const headers = {};
       const keyToUse = passkey || sessionStorage.getItem('kuyacam_passkey') || '';
-      if (keyToUse) headers['x-stream-key'] = keyToUse;
-
-      const res = await fetch('/api/streams', { headers });
+      // Key goes in a JSON body: headers reject non-Latin-1 chars and can be stripped by proxies/extensions
+      const res = await fetch('/api/streams', keyToUse
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: keyToUse }) }
+        : {});
       if (res.status === 401) {
         showAuthModal();
         return false;

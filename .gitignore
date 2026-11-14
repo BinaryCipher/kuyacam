@@ -1,0 +1,20 @@
+# Secrets (set them in the Vercel / Cloudflare dashboard instead)
+.env
+.env.*
+!.env.example
+.dev.vars
+config.json
+
+# Platform local state
+.vercel/
+.wrangler/
+
+# Dependencies & logs
+node_modules/
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
