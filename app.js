@@ -723,6 +723,11 @@
     }
   }
 
+  function reloadAllFeeds() {
+    players.forEach((p, i) => loadStream(i));
+    toast('Reloading all feeds...');
+  }
+
   // Destroy all active player instances safely
   function destroyPlayers() {
     players.forEach(p => {
@@ -1003,6 +1008,8 @@
       toast(state.solo ? 'Solo Audio: ON' : 'Solo Audio: OFF');
     });
 
+    $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
+
     // Fullscreen
     $('#fsBtn').addEventListener('click', () => {
       if (!document.fullscreenElement) {
@@ -1174,6 +1181,8 @@
         state.layout = 'top'; applyLayout();
       } else if (k === 's') {
         state.layout = 'side'; applyLayout();
+      } else if (k === 'r') {
+        reloadAllFeeds();
       } else if (k === 'h') {
         toggleCam4();
       } else if (k === 'b') {
