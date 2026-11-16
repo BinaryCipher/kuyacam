@@ -662,6 +662,7 @@
     const statsEl = $(`#stats-${index}`);
 
     if (loadingEl) loadingEl.classList.remove('hidden');
+    p.lastReload = Date.now(); // watchdog cooldown starts at every (re)load
 
     try {
       // ClearKey DRM configuration
@@ -722,6 +723,46 @@
       }
     }
   }
+
+  // Auto-reload watchdog: reloads a cam that stays black, frozen, or offline for ~15s
+  const WATCH_MS = 5000, BAD_CHECKS = 3, RELOAD_COOLDOWN_MS = 20000;
+  const probe = document.createElement('canvas');
+  probe.width = 16; probe.height = 9;
+  const probeCtx = probe.getContext('2d', { willReadFrequently: true });
+
+  function isBlackFrame(video) {
+    try {
+      probeCtx.drawImage(video, 0, 0, 16, 9);
+      const d = probeCtx.getImageData(0, 0, 16, 9).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+      return sum / (d.length / 4 * 3) < 10; // average brightness under 10/255
+    } catch (e) {
+      return null; // canvas unreadable: can't tell
+    }
+  }
+
+  function watchdog() {
+    if (document.hidden) return; // background tabs are throttled, would look frozen
+    players.forEach((p, i) => {
+      if (!p || !p.video || Date.now() - (p.lastReload || 0) < RELOAD_COOLDOWN_MS) return;
+      const v = p.video;
+      const frozen = p.ready && !v.paused && v.currentTime === p.lastTime;
+      p.lastTime = v.currentTime;
+      const black = p.ready && v.readyState >= 2 ? isBlackFrame(v) : null;
+      if (black === false) p.seenPicture = true;
+      // Trust "black" only after this canvas has shown a real picture (DRM may always read black)
+      const reason = p.err ? 'offline' : frozen ? 'frozen' : (black && p.seenPicture) ? 'black' : '';
+      p.badChecks = reason ? (p.badChecks || 0) + 1 : 0;
+      if (p.badChecks >= BAD_CHECKS) {
+        p.badChecks = 0;
+        console.log(`[watchdog] Cam ${cams[i].number} ${reason}, auto-reloading`);
+        toast(`Cam ${cams[i].number} ${reason}, auto-reloading...`);
+        loadStream(i);
+      }
+    });
+  }
+  setInterval(watchdog, WATCH_MS);
 
   function reloadAllFeeds() {
     players.forEach((p, i) => loadStream(i));
