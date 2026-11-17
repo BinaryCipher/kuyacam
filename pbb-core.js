@@ -750,11 +750,10 @@
         var vSeg = await decryptMp4SegmentInPlace(toUint8Array(vRes.bytes), this.cryptoKey);
         var aSeg = await decryptMp4SegmentInPlace(toUint8Array(aRes.bytes), this.cryptoKey);
         if (gen !== this.gen || !this.running) return;
-        normalizeMp4SegmentToZeroTimeInPlace(vSeg);
-        normalizeMp4SegmentToZeroTimeInPlace(aSeg);
-        var offset = (n - this.baseNumber) * m.segmentSeconds;
-        this.buffers.video.timestampOffset = offset;
-        this.buffers.audio.timestampOffset = offset;
+
+        // Preserve encoder-synchronized broadcast timestamps!
+        // Do NOT normalize to zero time, which corrupts audio frames (4.010s / 3.989s)
+        // and destroys encoder presentation sync.
         await this._append("video", vSeg, gen);
         await this._append("audio", aSeg, gen);
         if (gen !== this.gen || !this.running) return;
@@ -768,8 +767,22 @@
     }
 
     var vb = this.buffers.video;
-    if (vb && vb.buffered.length && this.video.readyState < 2) {
-      try { this.video.currentTime = vb.buffered.start(0); } catch (e) {}
+    if (vb && vb.buffered.length) {
+      var cur = this.video.currentTime;
+      var activeRange = vb.buffered.length - 1;
+      var start = vb.buffered.start(activeRange);
+      var end = vb.buffered.end(activeRange);
+      if (this.video.readyState < 2 || cur < start || cur > end + 1) {
+        try { this.video.currentTime = start; } catch (e) {}
+      }
+      var oldStart = vb.buffered.start(0);
+      if (cur - oldStart > 60 && !vb.updating && this.buffers.audio && !this.buffers.audio.updating) {
+        var pruneUpTo = cur - 30;
+        try {
+          vb.remove(oldStart, pruneUpTo);
+          this.buffers.audio.remove(oldStart, pruneUpTo);
+        } catch (ignore) {}
+      }
     }
   };
 
