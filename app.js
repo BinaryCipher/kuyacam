@@ -180,18 +180,16 @@
     }
   }
 
-  // Initialize Shaka Player & Build Tiles
+  // Initialize Player & Build Tiles
   async function init() {
-    shaka.polyfill.installAll();
-    if (!shaka.Player.isBrowserSupported()) {
-      toast('Shaka Player not supported in this browser.');
-      return;
+    if (window.shaka) {
+      shaka.polyfill.installAll();
     }
 
-    // Hide Settings when hosted on Vercel
+    // Hide Settings when hosted on Vercel / Cloudflare
     checkVercelProduction();
 
-    // Try fetching secure stream config from Vercel API endpoint
+    // Try fetching secure stream config from API endpoint
     await loadSecureStreams();
 
     buildTiles();
@@ -266,10 +264,27 @@
         setMainCam(index);
       });
 
-      // Initialize Shaka Player on this video
+      // Initialize Player on this video
       const video = tile.querySelector('video');
-      const player = new shaka.Player();
-      player.attach(video);
+      let player = null;
+
+      if (window.PBBStream) {
+        const pbbCams = cams.map((c, i) => ({
+          id: i + 1,
+          name: c.name,
+          mpdUrl: c.url,
+          keyId: c.kid,
+          key: c.key
+        }));
+        player = new PBBStream({
+          video,
+          cameras: pbbCams,
+          quality: 0
+        });
+      } else if (window.shaka && shaka.Player.isBrowserSupported()) {
+        player = new shaka.Player();
+        player.attach(video);
+      }
 
       players[index] = {
         player,
@@ -652,7 +667,7 @@
     btn.classList.toggle('boosted', state.globalBoost > 1.0);
   }
 
-  // Configure DRM and Load Video Feed
+  // Configure and Load Video Feed
   async function loadStream(index) {
     const p = players[index];
     if (!p) return;
@@ -664,33 +679,58 @@
     if (loadingEl) loadingEl.classList.remove('hidden');
     p.lastReload = Date.now(); // watchdog cooldown starts at every (re)load
 
-    try {
-      // ClearKey DRM configuration
-      const drmConfig = {};
-      if (cam.kid && cam.key) {
-        const cleanKid = cam.kid.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
-        const cleanKey = cam.key.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
-        if (cleanKid && cleanKey) {
-          drmConfig.clearKeys = { [cleanKid]: cleanKey };
-        }
+    if (!cam.url || !cam.key) {
+      if (loadingEl) {
+        loadingEl.innerHTML = `
+          <b style="color:var(--dim);">CAM ${cam.number} WAITING</b>
+          <span style="font-size:10px;margin-top:4px;">Unlock with passkey to view</span>
+        `;
       }
+      return;
+    }
 
-      p.player.configure({
-        drm: drmConfig,
-        streaming: {
-          bufferingGoal: 8,
-          rebufferingGoal: 2,
-          bufferBehind: 20,
-          lowLatencyMode: true
+    try {
+      if (window.PBBStream && p.player instanceof PBBStream) {
+        // Update PBBStream cameras config
+        p.player.cameras = cams.map((c, i) => ({
+          id: i + 1,
+          name: c.name,
+          mpdUrl: c.url,
+          keyId: c.kid,
+          key: c.key
+        }));
+        await p.player.start(index + 1);
+        p.ready = true;
+        p.err = false;
+        if (loadingEl) loadingEl.classList.add('hidden');
+      } else if (p.player && p.player.load) {
+        // ClearKey DRM configuration for Shaka
+        const drmConfig = {};
+        if (cam.kid && cam.key) {
+          const cleanKid = cam.kid.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+          const cleanKey = cam.key.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+          if (cleanKid && cleanKey) {
+            drmConfig.clearKeys = { [cleanKid]: cleanKey };
+          }
         }
-      });
 
-      // Load MPEG-DASH (.mpd) or HLS
-      const mimeType = (cam.url.includes('.mpd') || cam.url.includes('manifest')) ? 'application/dash+xml' : undefined;
-      await p.player.load(cam.url, null, mimeType);
-      p.ready = true;
-      p.err = false;
-      if (loadingEl) loadingEl.classList.add('hidden');
+        p.player.configure({
+          drm: drmConfig,
+          streaming: {
+            bufferingGoal: 8,
+            rebufferingGoal: 2,
+            bufferBehind: 20,
+            lowLatencyMode: true
+          }
+        });
+
+        // Load MPEG-DASH (.mpd) or HLS
+        const mimeType = (cam.url.includes('.mpd') || cam.url.includes('manifest')) ? 'application/dash+xml' : undefined;
+        await p.player.load(cam.url, null, mimeType);
+        p.ready = true;
+        p.err = false;
+        if (loadingEl) loadingEl.classList.add('hidden');
+      }
 
       // Attempt Play
       p.video.muted = state.solo ? (index !== state.main) : p.video.muted;
@@ -704,14 +744,13 @@
       // Apply initial audio boost
       applyAudioBoost(p, p.boost || state.globalBoost || 1.0);
 
-      // Track stats
-      p.player.addEventListener('adaptation', () => {
-        const tracks = p.player.getVariantTracks();
-        const active = tracks.find(t => t.active);
-        if (active && statsEl) {
-          statsEl.textContent = `${active.height || 'HD'}p · ${Math.round(active.bandwidth / 1000)}k`;
+      // Track resolution on playing
+      p.video.addEventListener('playing', () => {
+        if (loadingEl) loadingEl.classList.add('hidden');
+        if (statsEl && p.video.videoHeight) {
+          statsEl.textContent = `${p.video.videoHeight}p`;
         }
-      });
+      }, { once: true });
 
     } catch (e) {
       console.warn(`Camera ${cam.number} load error:`, e);
@@ -765,16 +804,21 @@
   }
   setInterval(watchdog, WATCH_MS);
 
-  function reloadAllFeeds() {
-    players.forEach((p, i) => loadStream(i));
+  async function reloadAllFeeds() {
     toast('Reloading all feeds...');
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (p && p.player && p.player.stop) await p.player.stop().catch(() => {});
+      loadStream(i);
+    }
   }
 
   // Destroy all active player instances safely
   function destroyPlayers() {
     players.forEach(p => {
       if (p && p.player) {
-        p.player.destroy().catch(() => {});
+        if (p.player.stop) p.player.stop().catch(() => {});
+        else if (p.player.destroy) p.player.destroy().catch(() => {});
       }
     });
     players.length = 0;
@@ -785,6 +829,11 @@
     state.hideCam4 = !state.hideCam4;
     if (state.hideCam4 && state.main === 3) {
       state.main = 0;
+    }
+    const p4 = players[3];
+    if (p4 && p4.player) {
+      if (state.hideCam4 && p4.player.stop) p4.player.stop().catch(() => {});
+      else if (!state.hideCam4) loadStream(3);
     }
     applyLayout();
     toast(state.hideCam4 ? 'Cam 4 Hidden' : 'Cam 4 Visible');
