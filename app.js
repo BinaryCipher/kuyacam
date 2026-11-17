@@ -1137,16 +1137,19 @@
       rec.ondataavailable = e => e.data.size && chunks.push(e.data);
       const maxTimer = setTimeout(() => rec && rec.state !== 'inactive' && rec.stop(), 600000);
       rec.onstop = () => {
-        clearTimeout(maxTimer); clearInterval(drawTimer);
+        clearTimeout(maxTimer); clearInterval(drawTimer); clearInterval(clock);
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
         a.download = `kuyacam-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        rec = null; btn.textContent = '⏺ Rec'; toast('Recording saved');
+        rec = null; btn.classList.remove('recording'); btn.textContent = '⏺ Rec'; toast('Recording saved');
       };
       rec.start(1000);
-      btn.textContent = '⏹ Stop'; toast('Recording layout (max 10 min)...');
+      const t0 = Date.now(), pad = n => String(n).padStart(2, '0');
+      const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); btn.textContent = `⏹ ${pad(Math.floor(s / 60))}:${pad(s % 60)}`; }; // timer is on the button only, not in the video
+      tick(); const clock = setInterval(tick, 500);
+      btn.classList.add('recording'); toast('Recording layout (max 10 min)...');
     });
 
     // Fullscreen

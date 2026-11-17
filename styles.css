@@ -753,3 +753,6 @@ body.is-prod #settingsBtn,
 body.is-prod #settingsModal {
   display: none !important;
 }
+
+#recBtn.recording { color: #ff4d4d; font-variant-numeric: tabular-nums; animation: recblink 1s steps(2, start) infinite; }
+@keyframes recblink { 50% { opacity: .55; } }
