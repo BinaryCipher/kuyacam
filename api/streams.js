@@ -61,8 +61,12 @@ const DEMO_FALLBACK = [
  */
 function decryptPayload(ciphertext, passphrase) {
   try {
+    if (!ciphertext || !passphrase) return null;
+    const cleanCipher = String(ciphertext).trim().replace(/^["']|["']$/g, '');
+    const cleanPass = String(passphrase).trim().replace(/^["']|["']$/g, '');
+
     // OpenSSL-compatible CryptoJS decryption format ("Salted__" header)
-    const raw = Buffer.from(ciphertext, 'base64');
+    const raw = Buffer.from(cleanCipher, 'base64');
     if (raw.slice(0, 8).toString('utf8') === 'Salted__') {
       const salt = raw.slice(8, 16);
       const data = raw.slice(16);
@@ -73,7 +77,7 @@ function decryptPayload(ciphertext, passphrase) {
       while (Buffer.concat(hashList).length < 48) {
         const md5 = crypto.createHash('md5');
         md5.update(currentHash);
-        md5.update(Buffer.from(passphrase, 'utf8'));
+        md5.update(Buffer.from(cleanPass, 'utf8'));
         md5.update(salt);
         currentHash = md5.digest();
         hashList.push(currentHash);

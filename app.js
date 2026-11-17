@@ -685,7 +685,8 @@
       });
 
       // Load MPEG-DASH (.mpd) or HLS
-      await p.player.load(cam.url);
+      const mimeType = (cam.url.includes('.mpd') || cam.url.includes('manifest')) ? 'application/dash+xml' : undefined;
+      await p.player.load(cam.url, null, mimeType);
       p.ready = true;
       p.err = false;
       if (loadingEl) loadingEl.classList.add('hidden');
