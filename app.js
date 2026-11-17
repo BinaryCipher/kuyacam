@@ -1101,6 +1101,54 @@
 
     $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
 
+    // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4, stop button, auto-stops at 10 min
+    let rec = null;
+    $('#recBtn')?.addEventListener('click', () => {
+      const btn = $('#recBtn');
+      if (rec) { rec.stop(); return; }
+      const mainV = players[state.main]?.video;
+      if (!mainV || !mainV.captureStream || mainV.readyState < 2) { toast('No playing video to record'); return; }
+      const grid = $('#grid'), gr0 = grid.getBoundingClientRect(), scale = Math.min(1, 1920 / gr0.width);
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(gr0.width * scale); cv.height = Math.round(gr0.height * scale);
+      const ctx = cv.getContext('2d');
+      const draw = () => {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+        const g = grid.getBoundingClientRect(), sx = cv.width / g.width, sy = cv.height / g.height;
+        players.forEach(p => {
+          const v = p?.video, r = v?.getBoundingClientRect();
+          if (!v || !v.videoWidth || v.readyState < 2 || !r.width) return; // skips hidden tiles
+          const k = (v.classList.contains('fit-cover') ? Math.max : Math.min)(r.width / v.videoWidth, r.height / v.videoHeight);
+          const dw = v.videoWidth * k, dh = v.videoHeight * k;
+          ctx.save();
+          ctx.beginPath(); ctx.rect((r.left - g.left) * sx, (r.top - g.top) * sy, r.width * sx, r.height * sy); ctx.clip();
+          ctx.drawImage(v, (r.left - g.left + (r.width - dw) / 2) * sx, (r.top - g.top + (r.height - dh) / 2) * sy, dw * sx, dh * sy);
+          ctx.restore();
+        });
+      };
+      draw();
+      const drawTimer = setInterval(draw, 1000 / 30); // shortcut: throttled by the browser when the tab is in background
+      const stream = cv.captureStream(30);
+      mainV.captureStream().getAudioTracks().forEach(t => stream.addTrack(t)); // audio = main cam, captured at start
+      const chunks = [];
+      const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+      const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm'; // shortcut: old browsers can't record mp4, fall back to webm
+      rec = new MediaRecorder(stream, { mimeType: mime });
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+      const maxTimer = setTimeout(() => rec && rec.state !== 'inactive' && rec.stop(), 600000);
+      rec.onstop = () => {
+        clearTimeout(maxTimer); clearInterval(drawTimer);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
+        a.download = `kuyacam-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+        rec = null; btn.textContent = '⏺ Rec'; toast('Recording saved');
+      };
+      rec.start(1000);
+      btn.textContent = '⏹ Stop'; toast('Recording layout (max 10 min)...');
+    });
+
     // Fullscreen
     $('#fsBtn').addEventListener('click', () => {
       if (!document.fullscreenElement) {
