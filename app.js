@@ -1055,6 +1055,8 @@
       const tile = e.target.closest('.tile');
       if (!tile || tile.dragged) return;
       if (hdr.classList.contains('show-header')) { hdr.classList.remove('show-header'); return; }
+      // portrait stacked layout: tapping a strip cam promotes it to main
+      if (matchMedia('(max-width: 700px) and (orientation: portrait)').matches && state.layout !== 'single' && !tile.classList.contains('main')) { setMainCam(+tile.dataset.index); return; }
       tile.classList.add('showbar');
       clearTimeout(tile.barTimer);
       tile.barTimer = setTimeout(() => tile.classList.remove('showbar'), 3000);

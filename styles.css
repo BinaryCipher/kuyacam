@@ -797,3 +797,27 @@ body.is-prod #settingsModal {
   input, textarea, select { font-size: 16px; } /* stops iOS zooming into inputs */
   .modal-content { max-width: 100vw; max-height: 100dvh; }
 }
+
+/* ===== Phase 2: touch layouts ===== */
+/* Easier-to-grab dividers on touch (landscape side/top layouts) */
+@media (hover: none), (pointer: coarse) {
+  #grid.layout-side, #grid.hide-cam4.layout-side { grid-template-columns: var(--side-ratio, 75%) 16px 1fr; }
+  #grid.layout-top { grid-template-rows: var(--top-ratio, 72%) 16px 1fr; }
+  #grid.hide-cam4.layout-top { grid-template-rows: var(--top-ratio, 72%) 16px 1fr; }
+}
+
+/* Portrait phone: main cam on top (16:9), the other cams in a strip below. Single layout is left alone. */
+@media (max-width: 700px) and (orientation: portrait) {
+  #grid[class*="layout-"]:not(.layout-single) {
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: auto auto;
+    align-content: start;
+  }
+  #grid[class*="layout-"].hide-cam4:not(.layout-single) { grid-template-columns: repeat(2, 1fr); }
+  #grid[class*="layout-"]:not(.layout-single) .tile { aspect-ratio: 16 / 9; grid-column: auto !important; grid-row: 2 !important; display: flex !important; }
+  #grid[class*="layout-"]:not(.layout-single) .tile.main { grid-column: 1 / -1 !important; grid-row: 1 !important; }
+  #grid[class*="layout-"]:not(.layout-single) #tile-3:is(.hidden-tile) { display: none !important; }
+  #sideDivider, #topDivider { display: none !important; }
+  /* Top/Side/2-Up make no sense in portrait; Grid = stacked, Single = one cam */
+  #layoutGrp button[data-layout="top"], #layoutGrp button[data-layout="side"], #layoutGrp button[data-layout="duo"] { display: none; }
+}
