@@ -283,7 +283,8 @@
         player = new PBBStream({
           video,
           cameras: pbbCams,
-          quality: 0
+          // touch devices decode 4 streams at once: ask for a lighter rendition (?q=720 overrides; no match falls back to the first)
+          quality: +new URLSearchParams(location.search).get('q') || (matchMedia('(pointer: coarse)').matches ? 360 : 0)
         });
       } else if (window.shaka && shaka.Player.isBrowserSupported()) {
         player = new shaka.Player();

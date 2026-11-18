@@ -641,7 +641,11 @@
     this.video.play().catch(function () {});
 
     var self = this;
-    this.pumpTimer = setInterval(function () { self._pump().catch(function (e) { self.log("pump: " + e.message); }); }, 2000);
+    this.pumpTimer = setInterval(function () {
+      if (self.pumping) return; // a slow pump must not overlap the next tick
+      self.pumping = true;
+      self._pump().catch(function (e) { self.log("pump: " + e.message); }).then(function () { self.pumping = false; });
+    }, 2000);
     this.refreshTimer = setInterval(function () { self._refreshManifest().catch(function () {}); }, 60000);
     return this;
   };
@@ -772,8 +776,11 @@
       var activeRange = vb.buffered.length - 1;
       var start = vb.buffered.start(activeRange);
       var end = vb.buffered.end(activeRange);
-      if (this.video.readyState < 2 || cur < start || cur > end + 1) {
+      if (cur < start || cur > end + 1) {
         try { this.video.currentTime = start; } catch (e) {}
+      } else if (this.video.readyState < 2 && end - cur > 0.5) {
+        // stalled with data ahead: nudge near the live end, never back to the old buffer start
+        try { this.video.currentTime = end - 0.5; } catch (e) {}
       }
       var oldStart = vb.buffered.start(0);
       if (cur - oldStart > 60 && !vb.updating && this.buffers.audio && !this.buffers.audio.updating) {
