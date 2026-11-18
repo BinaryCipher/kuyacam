@@ -830,6 +830,25 @@
   }
   setInterval(watchdog, WATCH_MS);
 
+  // Returning to a background tab: timers were throttled, so playback is stalled or far behind live.
+  // Jump each playing cam to just inside its buffered live edge (video element only, engine untouched).
+  function resyncToLive() {
+    players.forEach(p => {
+      const v = p?.video;
+      if (!v || v.paused || !v.buffered.length) return;
+      const last = v.buffered.length - 1, end = v.buffered.end(last);
+      if (end - v.currentTime > 3 || v.currentTime < v.buffered.start(last)) {
+        try { v.currentTime = Math.max(v.buffered.start(last), end - 1.5); } catch {}
+      }
+      if (v.readyState < 3) v.play().catch(() => {});
+    });
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    resyncToLive();
+    setTimeout(resyncToLive, 3000); // again after the engine has caught up its buffer
+  });
+
   async function reloadAllFeeds() {
     toast('Reloading all feeds...');
     for (let i = 0; i < players.length; i++) {
