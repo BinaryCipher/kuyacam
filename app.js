@@ -1046,7 +1046,7 @@
     let headerTimer;
     window.addEventListener('mousemove', e => {
       const header = $('header');
-      if (!header) return;
+      if (!header || matchMedia('(hover: none)').matches) return; // touch taps fire fake mousemoves that fight the ☰ toggle
       if (e.clientY <= 55) {
         header.classList.add('show-header');
         clearTimeout(headerTimer);
