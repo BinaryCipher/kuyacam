@@ -13,34 +13,42 @@ const STREAMS_META = {
   'pbbcollab30allaccesslivestream': {
     id: 'cam-1',
     name: 'ALL ACCESS',
-    kid: '8150b74d-1632-4bb4-b2ff-62e3e202fc7a',
-    pssh: 'AAAANHBzc2gBAAAAEHfv7MCyTQKs4zweUuL7SwAAAAGBULdNFjJLtLL/YuPiAvx6AAAAAA==',
+    kid: 'b75e0a83-15d0-499b-834c-00a3d5b91935',
+    pssh: 'AAAAP3Bzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAB8SELdeCoMV0Embg0wAo9W5GTUaBWV6ZHJtSOPclZsG',
     vPrefix: 'manifest_1080p_',
-    vInit: 'manifest_1080p_init.mp4'
+    vInit: 'manifest_1080p_init.mp4',
+    ast: '2026-11-17T19:20:52.184Z',
+    startNumber: 1794943247
   },
   'pbbcollab30allaccesslivestream-diningarea': {
     id: 'cam-2',
     name: 'DINING AREA',
     kid: 'ea6588d0-30c9-4ca8-9925-ac0c49974430',
-    pssh: 'AAAANHBzc2gBAAAAEHfv7MCyTQKs4zweUuL7SwAAAAHqZYjQMMlMqJklrAxJl0QwAAAAAA==',
+    pssh: 'AAAAP3Bzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAB8SEOpliNAwyUyomSWsDEmXRDAaBWV6ZHJtSOPclZsG',
     vPrefix: 'manifest_1080p_',
-    vInit: 'manifest_1080p_init.mp4'
+    vInit: 'manifest_1080p_init.mp4',
+    ast: '2026-11-17T00:36:47.908Z',
+    startNumber: 1794875802
   },
   'pbbcollab30allaccesslivestream-externalden': {
     id: 'cam-3',
     name: 'EXTERNAL DEN',
     kid: 'b750a407-36a2-4e60-b5a4-f256208b92c5',
-    pssh: 'AAAANHBzc2gBAAAAEHfv7MCyTQKs4zweUuL7SwAAAAG3UKQHNqJOYLWk8lYgi5LFAAAAAA==',
+    pssh: 'AAAAP3Bzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAB8SELdQpAc2ok5gtaTyViCLksUaBWV6ZHJtSOPclZsG',
     vPrefix: 'manifest_1080p_',
-    vInit: 'manifest_1080p_init.mp4'
+    vInit: 'manifest_1080p_init.mp4',
+    ast: '2026-11-17T00:37:57.041Z',
+    startNumber: 1794875872
   },
   'pinoybigbrothercollabedition30live': {
     id: 'cam-4',
     name: 'MAIN LIVE',
     kid: '1044e7ec-e2d7-41bc-afe8-0d8613da104f',
-    pssh: 'AAAANHBzc2gBAAAAEHfv7MCyTQKs4zweUuL7SwAAAAEQROfs4tdBvK/oDYYT2hBPAAAAAA==',
+    pssh: 'AAACuHBzc2gAAAAAmgTweZhAQoarkuZb4IhflQAAApiYAgAAAQABAI4CPABXAFIATQBIAEUAQQBEAEUAUgAgAHgAbQBsAG4AcwA9ACIAaAB0AHQAcAA6AC8ALwBzAGMAaABlAG0AYQBzAC4AbQBpAGMAcgBvAHMAbwBmAHQALgBjAG8AbQAvAEQAUgBNAC8AMgAwADAANwAvADAAMwAvAFAAbABhAHkAUgBlAGEAZAB5AEgAZQBhAGQAZQByACIAIAB2AGUAcgBzAGkAbwBuAD0AIgA0AC4AMAAuADAALgAwACIAPgA8AEQAQQBUAEEAPgA8AFAAUgBPAFQARQBDAFQASQBOAEYATwA+ADwASwBFAFkATABFAE4APgAxADYAPAAvAEsARQBZAEwARQBOAD4APABBAEwARwBJAEQAPgBBAEUAUwBDAFQAUgA8AC8AQQBMAEcASQBEAD4APAAvAFAAUgBPAFQARQBDAFQASQBOAEYATwA+ADwASwBJAEQAPgA3AE8AZABFAEUATgBmAGkAdgBFAEcAdgA2AEEAMgBHAEUAOQBvAFEAVAB3AD0APQA8AC8ASwBJAEQAPgA8AEMASABFAEMASwBTAFUATQA+ADcAZwBYAGEAUQA0AFIAaABUAGkAYwA9ADwALwBDAEgARQBDAEsAUwBVAE0APgA8AEwAQQBfAFUAUgBMAD4AaAB0AHQAcABzADoALwAvAHAAbABhAHkAcgBlAGEAZAB5AC4AZQB6AGQAcgBtAC4AYwBvAG0ALwBjAGUAbgBjAHkALwBwAHIAZQBhAHUAdABoAC4AYQBzAHAAeAA/AHAAWAA9ADQARgA1AEYAMwA0ADwALwBMAEEAXwBVAFIATAA+ADwALwBEAEEAVABBAD4APAAvAFcAUgBNAEgARQBBAEQARQBSAD4A',
     vPrefix: 'manifest1080p_', // Cam 4 has no underscore before 1080p
-    vInit: 'manifest1080p_init.mp4'
+    vInit: 'manifest1080p_init.mp4',
+    ast: '2026-11-16T23:48:50.176Z',
+    startNumber: 1794872925
   }
 };
 
@@ -98,8 +106,8 @@ async function getHdntlToken(env) {
     console.warn('[token] Auto-harvest failed, using active master token:', e.message);
   }
 
-  // 4. Active wildcard token (exp = 1794947109)
-  return 'hdntl=exp=1794947109~acl=/*~id=53df21c1-c511-4c6d-8707-893b6e2789e0~data=hdntl~hmac=fc478be9942ab6e3d01ef6cf37a60796b9413ff5d01e3935c081aed4c89851c9';
+  // 4. Active wildcard token (exp = 1795055374)
+  return 'hdntl=exp=1795055374~acl=/*~id=87587a9d-61ad-410f-abe0-9c662d9f2260~data=hdntl~hmac=f9a28f5717caa333b5c8d56ac57555d167436686b70cafe1a48b41c183378159';
 }
 
 function generateMpd(streamKey, meta, token) {
@@ -108,8 +116,8 @@ function generateMpd(streamKey, meta, token) {
   const nowIso = new Date(now).toISOString();
 
   // Reference-anchored timeline: perfectly aligns with live Akamai DVR segments
-  const availabilityStartTime = new Date(REF_TIMESTAMP * 1000).toISOString();
-  const startNumber = REF_SEGMENTS[streamKey] || 1794879109;
+  const availabilityStartTime = meta.ast || new Date(REF_TIMESTAMP * 1000).toISOString();
+  const startNumber = meta.startNumber || REF_SEGMENTS[streamKey] || 1794879109;
 
   const isCam4 = (streamKey === 'pinoybigbrothercollabedition30live');
   const v720Prefix = isCam4 ? 'manifest720p_' : 'manifest_720p_';

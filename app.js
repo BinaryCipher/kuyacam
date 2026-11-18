@@ -26,8 +26,8 @@
     getCams() {
       try {
         const saved = JSON.parse(localStorage.getItem('kuyacam_cams') || 'null');
-        // Auto-migrate if stored version has old unswapped order
-        if (saved && Array.isArray(saved) && saved.length === 4 && saved[0].name === "MAIN LIVE") {
+        // Auto-migrate if stored version has old unswapped order or outdated key
+        if (saved && Array.isArray(saved) && saved.length === 4 && (saved[0].name === "MAIN LIVE" || saved[0].key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5")) {
           localStorage.removeItem('kuyacam_cams');
           return JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
         }
@@ -269,13 +269,17 @@
       let player = null;
 
       if (window.PBBStream) {
-        const pbbCams = cams.map((c, i) => ({
-          id: i + 1,
-          name: c.name,
-          mpdUrl: c.url,
-          keyId: c.kid,
-          key: c.key
-        }));
+        const pbbCams = cams.map((c, i) => {
+          const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
+          const isOldKey = c.key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5";
+          return {
+            id: i + 1,
+            name: c.name,
+            mpdUrl: c.url,
+            keyId: (isOldKey || !c.kid) && defCam ? defCam.keyId : c.kid,
+            key: (isOldKey || !c.key) && defCam ? defCam.key : c.key
+          };
+        });
         player = new PBBStream({
           video,
           cameras: pbbCams,
@@ -692,13 +696,17 @@
     try {
       if (window.PBBStream && p.player instanceof PBBStream) {
         // Update PBBStream cameras config
-        p.player.cameras = cams.map((c, i) => ({
-          id: i + 1,
-          name: c.name,
-          mpdUrl: c.url,
-          keyId: c.kid,
-          key: c.key
-        }));
+        p.player.cameras = cams.map((c, i) => {
+          const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
+          const isOldKey = c.key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5";
+          return {
+            id: i + 1,
+            name: c.name,
+            mpdUrl: c.url,
+            keyId: (isOldKey || !c.kid) && defCam ? defCam.keyId : c.kid,
+            key: (isOldKey || !c.key) && defCam ? defCam.key : c.key
+          };
+        });
         await p.player.start(index + 1);
         p.ready = true;
         p.err = false;

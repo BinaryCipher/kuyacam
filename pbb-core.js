@@ -26,8 +26,8 @@
       id: 1,
       name: "All Access Live",
       mpdUrl: "/mpd-cache/all-v4.mpd",
-      keyId: "8150b74d16324bb4b2ff62e3e202fc7a",
-      key: "0c5ed4f9db9d4ee61bbc91b3a51ef8b5"
+      keyId: "b75e0a8315d0499b834c00a3d5b91935",
+      key: "39876c3c4f32a11dee56078febbb67dd"
     },
     {
       id: 2,
