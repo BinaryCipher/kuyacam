@@ -832,14 +832,14 @@
   setInterval(watchdog, WATCH_MS);
 
   // Returning to a background tab: timers were throttled, so playback is stalled or far behind live.
-  // Jump each playing cam to just inside its buffered live edge (video element only, engine untouched).
+  // Only fix a playhead that fell outside the buffer; never seek toward the live end, that drains the cushion.
   function resyncToLive() {
     players.forEach(p => {
       const v = p?.video;
       if (!v || v.paused || !v.buffered.length) return;
-      const last = v.buffered.length - 1, end = v.buffered.end(last);
-      if (end - v.currentTime > 3 || v.currentTime < v.buffered.start(last)) {
-        try { v.currentTime = Math.max(v.buffered.start(last), end - 1.5); } catch {}
+      const last = v.buffered.length - 1;
+      if (v.currentTime < v.buffered.start(last) || v.currentTime > v.buffered.end(last) + 1) {
+        try { v.currentTime = v.buffered.start(last); } catch {}
       }
       if (v.readyState < 3) v.play().catch(() => {});
     });

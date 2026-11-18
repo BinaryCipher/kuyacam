@@ -778,9 +778,9 @@
       var end = vb.buffered.end(activeRange);
       if (cur < start || cur > end + 1) {
         try { this.video.currentTime = start; } catch (e) {}
-      } else if (this.video.readyState < 2 && end - cur > 0.5) {
-        // stalled with data ahead: nudge near the live end, never back to the old buffer start
-        try { this.video.currentTime = end - 0.5; } catch (e) {}
+      } else if (this.video.readyState < 2 && end - cur < 0.5) {
+        // starved at the live end: rewind two segments to rebuild a cushion (was: rewind to the buffer start)
+        try { this.video.currentTime = Math.max(start, end - 2 * m.segmentSeconds); } catch (e) {}
       }
       var oldStart = vb.buffered.start(0);
       if (cur - oldStart > 60 && !vb.updating && this.buffers.audio && !this.buffers.audio.updating) {
