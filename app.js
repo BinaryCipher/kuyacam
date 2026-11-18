@@ -1109,11 +1109,11 @@
 
     $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
 
-    // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4, stop button, auto-stops at 10 min
-    let rec = null;
+    // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4, stop button, splits into a new file every 10 min until stopped
+    let rec = null, stopRec = null;
     $('#recBtn')?.addEventListener('click', () => {
       const btn = $('#recBtn');
-      if (rec) { rec.stop(); return; }
+      if (rec) { stopRec(); return; }
       const mainV = players[state.main]?.video;
       if (!mainV || !mainV.captureStream || mainV.readyState < 2) { toast('No playing video to record'); return; }
       const grid = $('#grid'), gr0 = grid.getBoundingClientRect(), scale = Math.min(1, 1920 / gr0.width);
@@ -1138,26 +1138,37 @@
       const drawTimer = setInterval(draw, 1000 / 30); // shortcut: throttled by the browser when the tab is in background
       const stream = cv.captureStream(30);
       mainV.captureStream().getAudioTracks().forEach(t => stream.addTrack(t)); // audio = main cam, captured at start
-      const chunks = [];
       const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
       const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm'; // shortcut: old browsers can't record mp4, fall back to webm
-      rec = new MediaRecorder(stream, { mimeType: mime });
-      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-      const maxTimer = setTimeout(() => rec && rec.state !== 'inactive' && rec.stop(), 600000);
-      rec.onstop = () => {
-        clearTimeout(maxTimer); clearInterval(drawTimer); clearInterval(clock);
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
-        a.download = `kuyacam-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-        rec = null; btn.classList.remove('recording'); btn.textContent = '⏺ Rec'; toast('Recording saved');
-      };
-      rec.start(1000);
       const t0 = Date.now(), pad = n => String(n).padStart(2, '0');
+      let part = 0, stopping = false, segTimer;
+      // A fresh MediaRecorder per 10-min part so every file plays on its own; recording continues until the user stops
+      const startPart = () => {
+        const chunks = [], n = ++part;
+        const r = rec = new MediaRecorder(stream, { mimeType: mime });
+        r.ondataavailable = e => e.data.size && chunks.push(e.data);
+        r.onstop = () => {
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
+          a.download = `kuyacam-${new Date(t0).toISOString().replace(/[:.]/g, '-')}-part${pad(n)}.${ext}`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+          if (stopping) return;
+          startPart();
+        };
+        r.start(1000);
+        segTimer = setTimeout(() => r.state !== 'inactive' && r.stop(), 600000);
+      };
+      const finish = () => {
+        stopping = true; clearTimeout(segTimer); clearInterval(drawTimer); clearInterval(clock);
+        rec.onstop = (orig => function () { orig.call(this); rec = null; btn.classList.remove('recording'); btn.textContent = '⏺ Rec'; toast(`Recording saved (${part} file${part > 1 ? 's' : ''})`); })(rec.onstop);
+        rec.stop();
+      };
+      stopRec = finish;
+      startPart();
       const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); btn.textContent = `⏹ ${pad(Math.floor(s / 60))}:${pad(s % 60)}`; }; // timer is on the button only, not in the video
       tick(); const clock = setInterval(tick, 500);
-      btn.classList.add('recording'); toast('Recording layout (max 10 min)...');
+      btn.classList.add('recording'); toast('Recording layout (new file every 10 min)...');
     });
 
     // Fullscreen
