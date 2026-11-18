@@ -756,3 +756,44 @@ body.is-prod #settingsModal {
 
 #recBtn.recording { color: #ff4d4d; font-variant-numeric: tabular-nums; animation: recblink 1s steps(2, start) infinite; }
 @keyframes recblink { 50% { opacity: .55; } }
+
+/* ===== Touch devices (no hover): phone/tablet ===== */
+#menuBtn { display: none; }
+
+@media (hover: none), (pointer: coarse) {
+  .app, .body { height: 100vh; height: 100dvh; }
+  .app { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+  .body { height: auto; width: auto; }
+
+  /* ☰ menu button replaces the hover-to-reveal header */
+  #menuBtn {
+    display: block;
+    position: fixed;
+    top: calc(6px + env(safe-area-inset-top));
+    right: calc(6px + env(safe-area-inset-right));
+    z-index: 60;
+    min-width: 44px; min-height: 44px;
+    font-size: 20px;
+    background: rgba(11, 11, 12, 0.7);
+  }
+  #topHoverTrigger { display: none; }
+  header {
+    max-height: 85vh; max-height: 85dvh;
+    overflow-y: auto;
+    padding: calc(10px + env(safe-area-inset-top)) 60px 10px 12px;
+    gap: 10px 14px;
+  }
+  header:not(.show-header) { transform: translateY(-100%) !important; opacity: 0 !important; pointer-events: none !important; }
+  header .grp { flex-wrap: wrap; }
+  header .spacer { display: none; }
+  button { min-height: 40px; padding: 8px 12px; }
+  .bar button { min-height: 36px; }
+
+  /* hover is sticky on touch: show cam title/bar only after a tap */
+  .tile:hover .osd, .tile:hover .bar { opacity: 0; transform: none; pointer-events: none; }
+  .tile.showbar .osd, .tile.showbar .bar { opacity: 1; transform: none; pointer-events: auto; }
+
+  #sideDivider, #topDivider { touch-action: none; }
+  input, textarea, select { font-size: 16px; } /* stops iOS zooming into inputs */
+  .modal-content { max-width: 100vw; max-height: 100dvh; }
+}

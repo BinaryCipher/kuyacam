@@ -1047,6 +1047,19 @@
       }
     });
 
+    // Touch: ☰ toggles the header panel; tap a cam to show its title/bar for 3s (no hover on phones)
+    const hdr = $('header');
+    $('#menuBtn')?.addEventListener('click', () => hdr.classList.toggle('show-header'));
+    $('#grid').addEventListener('pointerup', e => {
+      if (e.pointerType !== 'touch' || e.target.closest('button')) return;
+      const tile = e.target.closest('.tile');
+      if (!tile || tile.dragged) return;
+      if (hdr.classList.contains('show-header')) { hdr.classList.remove('show-header'); return; }
+      tile.classList.add('showbar');
+      clearTimeout(tile.barTimer);
+      tile.barTimer = setTimeout(() => tile.classList.remove('showbar'), 3000);
+    });
+
     // Layout switchers
     $('#layoutGrp').addEventListener('click', e => {
       const btn = e.target.closest('button');
