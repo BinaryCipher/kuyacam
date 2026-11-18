@@ -821,3 +821,9 @@ body.is-prod #settingsModal {
   /* Top/Side/2-Up make no sense in portrait; Grid = stacked, Single = one cam */
   #layoutGrp button[data-layout="top"], #layoutGrp button[data-layout="side"], #layoutGrp button[data-layout="duo"] { display: none; }
 }
+
+/* Phase 3: settings popup fills the screen on phones (passkey popup stays small) */
+@media (max-width: 700px) {
+  #settingsModal { padding: 0; }
+  #settingsModal .modal-content { width: 100vw; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; }
+}

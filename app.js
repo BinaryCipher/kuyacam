@@ -449,9 +449,19 @@
     }, { passive: false });
 
     // Pointer Drag to Pan (when zoomed)
+    // Pinch to zoom: track active touch pointers
+    const pts = new Map();
+    let pinch = null;
+    const pinchDist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+
     tile.addEventListener('pointerdown', e => {
       if (e.target.closest('button')) return;
       tile.dragged = false;
+      if (e.pointerType === 'touch') {
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try { tile.setPointerCapture(e.pointerId); } catch {}
+        if (pts.size === 2) { pinch = { d0: pinchDist(), s0: p.z.s }; isDragging = false; tile.dragged = true; return; }
+      }
       if (p.z.s > 1.01) {
         isDragging = true;
         startX = e.clientX;
@@ -464,6 +474,12 @@
     });
 
     tile.addEventListener('pointermove', e => {
+      if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pts.size === 2) {
+        const [a, b] = [...pts.values()], r = tile.getBoundingClientRect();
+        zoomAt(index, pinch.s0 * pinchDist() / pinch.d0, (a.x + b.x) / 2 - r.left - r.width / 2, (a.y + b.y) / 2 - r.top - r.height / 2);
+        return;
+      }
       if (isDragging && p.z.s > 1.01) {
         const dx = e.clientX - startX;
         const dy = e.clientY - startY;
@@ -477,6 +493,8 @@
     });
 
     const endDrag = (e) => {
+      pts.delete(e.pointerId);
+      if (pts.size < 2) pinch = null;
       if (isDragging) {
         isDragging = false;
         tile.classList.remove('panning');
@@ -1126,6 +1144,7 @@
 
     // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4, stop button, splits into a new file every 10 min until stopped
     let rec = null, stopRec = null;
+    if (!HTMLVideoElement.prototype.captureStream || !window.MediaRecorder) $('#recBtn')?.remove(); // e.g. iOS Safari
     $('#recBtn')?.addEventListener('click', () => {
       const btn = $('#recBtn');
       if (rec) { stopRec(); return; }
