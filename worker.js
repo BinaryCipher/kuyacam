@@ -70,10 +70,83 @@ const ALIASES = {
   'cam-4': 'pinoybigbrothercollabedition30live'
 };
 
+const B64_MAP = {
+  'L2Rhc2gvbGl2ZS8yMDk5NTIyL3BiYmNvbGxhYjMwYWxsYWNjZXNzbGl2ZXN0cmVhbS8': 'pbbcollab30allaccesslivestream',
+  'L2Rhc2gvbGl2ZS8yMDk5NTIyL3BiYmNvbGxhYjMwYWxsYWNjZXNzbGl2ZXN0cmVhbS1kaW5pbmdhcmVhLw': 'pbbcollab30allaccesslivestream-diningarea',
+  'L2Rhc2gvbGl2ZS8yMDk5NTIyL3BiYmNvbGxhYjMwYWxsYWNjZXNzbGl2ZXN0cmVhbS1leHRlcm5hbGRlbi8': 'pbbcollab30allaccesslivestream-externalden',
+  'L2Rhc2gvbGl2ZS8yMDk5NTIyL3Bpbm95YmlnYnJvdGhlcmNvbGxhYmVkaXRpb24zMGxpdmUv': 'pinoybigbrothercollabedition30live'
+};
+
 let manifestCache = new Map();
 
-function generateMpd(streamKey, meta) {
-  const baseUrl = `https://pbb2.ashtonbabol99.workers.dev/api/stream/${meta.b64}`;
+/**
+ * Self-Hosted Chunk Proxy
+ * Proxies live video & audio .mp4 segments directly from Akamai with authorized iWantTFC headers
+ * and caches them at Cloudflare Edge to eliminate third-party dependencies.
+ */
+async function handleStreamChunk(camOrB64, filename, request) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': '*',
+        'Access-Control-Max-Age': '86400'
+      }
+    });
+  }
+
+  let streamKey = ALIASES[camOrB64] || B64_MAP[camOrB64] || camOrB64;
+  if (!STREAMS_META[streamKey]) {
+    try {
+      const decoded = atob(camOrB64.replace(/-/g, '+').replace(/_/g, '/'));
+      const match = decoded.match(/\/dash\/live\/2099522\/([^\/]+)/);
+      if (match) streamKey = match[1];
+    } catch (e) {}
+  }
+
+  const meta = STREAMS_META[streamKey];
+  if (!meta) {
+    return new Response(`Unknown stream: ${camOrB64}`, { status: 404 });
+  }
+
+  const akamaiUrl = `https://absp-live.akamaized.net/dash/live/2099522/${streamKey}/${filename}`;
+
+  const upstreamHeaders = new Headers();
+  upstreamHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+  upstreamHeaders.set('Origin', 'https://www.iwanttfc.com');
+  upstreamHeaders.set('Referer', 'https://www.iwanttfc.com/');
+  if (request.headers.has('range')) {
+    upstreamHeaders.set('range', request.headers.get('range'));
+  }
+
+  try {
+    const upstream = await fetch(akamaiUrl, {
+      headers: upstreamHeaders,
+      cf: {
+        cacheEverything: true,
+        cacheTtl: 31536000
+      }
+    });
+
+    const resHeaders = new Headers(upstream.headers);
+    resHeaders.set('Access-Control-Allow-Origin', '*');
+    resHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+    resHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+    resHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: resHeaders
+    });
+  } catch (err) {
+    return new Response(`Chunk proxy error: ${err.message}`, { status: 502 });
+  }
+}
+
+function generateMpd(streamKey, meta, origin) {
+  const baseUrl = `${origin}/api/stream/${meta.alias}`;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -136,6 +209,9 @@ async function handleMpdRequest(streamParam, request, env) {
     });
   }
 
+  const url = new URL(request.url);
+  const origin = url.origin;
+
   const rawKey = streamParam.replace(/\.mpd$/i, '').trim();
   const streamKey = ALIASES[rawKey] || rawKey;
   const meta = STREAMS_META[streamKey];
@@ -173,8 +249,10 @@ async function handleMpdRequest(streamParam, request, env) {
     clearTimeout(timeout);
 
     if (upstream.ok) {
-      const xml = await upstream.text();
+      let xml = await upstream.text();
       if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
+        // Rewrite third-party worker URLs to self-hosted endpoint on our own worker
+        xml = xml.replaceAll('https://pbb2.ashtonbabol99.workers.dev/api/stream/', `${origin}/api/stream/`);
         manifestCache.set(meta.alias, { xml, time: now });
         return new Response(xml, {
           status: 200,
@@ -190,8 +268,8 @@ async function handleMpdRequest(streamParam, request, env) {
     console.warn(`[manifest] Upstream pbblive fetch failed for ${meta.alias}, using generator:`, e.message);
   }
 
-  // 3. Fallback: generate valid DASH MPD pointing to reliable stream worker
-  const mpdXml = generateMpd(streamKey, meta);
+  // 3. Fallback: generate valid DASH MPD pointing to our own self-hosted chunk proxy
+  const mpdXml = generateMpd(streamKey, meta, origin);
   return new Response(mpdXml, {
     status: 200,
     headers: {
@@ -228,30 +306,36 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
-    // 1. Exact Akamai Path Match: /dash/live/2099522/:stream/manifest.mpd
+    // 1. Self-Hosted Chunk Proxy Route: /api/stream/:camOrB64/:filename or /stream/:camOrB64/:filename
+    const chunkMatch = pathname.match(/^\/(?:api\/)?stream\/([^\/]+)\/([^\/]+)$/i);
+    if (chunkMatch) {
+      return handleStreamChunk(chunkMatch[1], chunkMatch[2], request);
+    }
+
+    // 2. Exact Akamai Path Match: /dash/live/2099522/:stream/manifest.mpd
     const akamaiMatch = pathname.match(/^\/dash\/live\/2099522\/([^\/]+)\/manifest\.mpd$/i);
     if (akamaiMatch) {
       return handleMpdRequest(akamaiMatch[1], request, env);
     }
 
-    // 2. Convenience Manifest Routes: /manifest/:stream.mpd or /manifest/:stream
+    // 3. Convenience Manifest Routes: /manifest/:stream.mpd or /manifest/:stream
     const manifestMatch = pathname.match(/^\/manifest\/([^\/]+)$/i);
     if (manifestMatch) {
       return handleMpdRequest(manifestMatch[1], request, env);
     }
 
-    // 3. API Manifest Route: /api/manifest?id=... or ?stream=...
+    // 4. API Manifest Route: /api/manifest?id=... or ?stream=...
     if (pathname === '/api/manifest' || pathname === '/api/manifest.mpd') {
       const id = url.searchParams.get('stream') || url.searchParams.get('id') || 'all';
       return handleMpdRequest(id, request, env);
     }
 
-    // 4. Secure Streams Configuration API
+    // 5. Secure Streams Configuration API
     if (pathname === '/api/streams') {
       return streams(request, env);
     }
 
-    // 5. Static Assets (index.html, styles.css, app.js)
+    // 6. Static Assets (index.html, styles.css, app.js)
     return env.ASSETS.fetch(request);
   }
 };
