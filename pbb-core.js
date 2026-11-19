@@ -642,9 +642,9 @@
 
     var self = this;
     this.pumpTimer = setInterval(function () {
-      if (self.pumping) return; // a slow pump must not overlap the next tick
-      self.pumping = true;
-      self._pump().catch(function (e) { self.log("pump: " + e.message); }).then(function () { self.pumping = false; });
+      if (self.pumping && Date.now() - self.pumping < 10000) return; // a slow pump must not overlap, but a hung one must not block forever
+      var t = self.pumping = Date.now();
+      self._pump().catch(function (e) { self.log("pump: " + e.message); }).then(function () { if (self.pumping === t) self.pumping = 0; });
     }, 2000);
     this.refreshTimer = setInterval(function () { self._refreshManifest().catch(function () {}); }, 60000);
     return this;
@@ -781,6 +781,9 @@
       } else if (this.video.readyState < 2 && end - cur < 0.5) {
         // starved at the live end: rewind two segments to rebuild a cushion (was: rewind to the buffer start)
         try { this.video.currentTime = Math.max(start, end - 2 * m.segmentSeconds); } catch (e) {}
+      } else if (end - cur > 3 * m.segmentSeconds) {
+        // drifted behind live (cushion grew past 3 segments): trim back to 2 so the delay can't pile up
+        try { this.video.currentTime = end - 2 * m.segmentSeconds; } catch (e) {}
       }
       var oldStart = vb.buffered.start(0);
       if (cur - oldStart > 60 && !vb.updating && this.buffers.audio && !this.buffers.audio.updating) {
