@@ -77,6 +77,8 @@ const B64_MAP = {
   'L2Rhc2gvbGl2ZS8yMDk5NTIyL3Bpbm95YmlnYnJvdGhlcmNvbGxhYmVkaXRpb24zMGxpdmUv': 'pinoybigbrothercollabedition30live'
 };
 
+let manifestCache = new Map();
+
 /**
  * Self-Hosted Chunk Proxy
  * Proxies live video & audio .mp4 segments directly from Akamai with authorized iWantTFC headers
@@ -143,10 +145,8 @@ async function handleStreamChunk(camOrB64, filename, request) {
   }
 }
 
-function generateMpd(streamKey, meta, origin, isDirect = false) {
-  const baseUrl = isDirect
-    ? `https://absp-live.akamaized.net/dash/live/2099522/${streamKey}`
-    : `${origin}/api/stream/${meta.alias}`;
+function generateMpd(streamKey, meta, origin) {
+  const baseUrl = `${origin}/api/stream/${meta.alias}`;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -193,11 +193,11 @@ function generateMpd(streamKey, meta, origin, isDirect = false) {
       <Representation id="5" bandwidth="96000" audioSamplingRate="48000" codecs="mp4a.40.2"/>
     </AdaptationSet>
   </Period>
-  <UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="${origin}/api/time"/>
+  <UTCTiming schemeIdUri="urn:mpeg:dash:utc:direct:2014" value="${nowIso}"/>
 </MPD>`;
 }
 
-async function handleMpdRequest(streamParam, request, env, isDirect = false) {
+async function handleMpdRequest(streamParam, request, env) {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -211,9 +211,8 @@ async function handleMpdRequest(streamParam, request, env, isDirect = false) {
 
   const url = new URL(request.url);
   const origin = url.origin;
-  const directMode = isDirect || url.searchParams.has('direct') || url.pathname.includes('/direct/');
 
-  const rawKey = streamParam.replace(/\.mpd$/i, '').replace(/^direct[\/-]/, '').trim();
+  const rawKey = streamParam.replace(/\.mpd$/i, '').trim();
   const streamKey = ALIASES[rawKey] || rawKey;
   const meta = STREAMS_META[streamKey];
 
@@ -221,8 +220,57 @@ async function handleMpdRequest(streamParam, request, env, isDirect = false) {
     return new Response(`Unknown stream: ${streamParam}`, { status: 404 });
   }
 
-  // Generate pure, self-hosted DASH MPD instantly (ZERO 3rd-party dependencies)
-  const mpdXml = generateMpd(streamKey, meta, origin, directMode);
+  // 1. Check local cache (valid for 3 seconds)
+  const now = Date.now();
+  const cached = manifestCache.get(meta.alias);
+  if (cached && now - cached.time < 3000) {
+    return new Response(cached.xml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/dash+xml; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store, no-cache, must-revalidate'
+      }
+    });
+  }
+
+  // 2. Try fetching live dynamic manifest from pbblive.top upstream
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2500);
+    const upstream = await fetch(`https://pbblive.top/api/manifest?id=${meta.alias}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Referer': 'https://pbblive.top/',
+        'Origin': 'https://pbblive.top'
+      },
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+
+    if (upstream.ok) {
+      let xml = await upstream.text();
+      if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
+        // Rewrite third-party worker URLs (stream, akamai, time) to our own self-hosted worker endpoints
+        xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/(?:stream|akamai)\//g, `${origin}/api/stream/`);
+        xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/time/g, `${origin}/api/time`);
+        manifestCache.set(meta.alias, { xml, time: now });
+        return new Response(xml, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/dash+xml; charset=utf-8',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+          }
+        });
+      }
+    }
+  } catch (e) {
+    console.warn(`[manifest] Upstream pbblive fetch failed for ${meta.alias}, using generator:`, e.message);
+  }
+
+  // 3. Fallback: generate valid DASH MPD pointing to our own self-hosted chunk proxy
+  const mpdXml = generateMpd(streamKey, meta, origin);
   return new Response(mpdXml, {
     status: 200,
     headers: {
