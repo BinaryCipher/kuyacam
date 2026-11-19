@@ -251,8 +251,9 @@ async function handleMpdRequest(streamParam, request, env) {
     if (upstream.ok) {
       let xml = await upstream.text();
       if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
-        // Rewrite third-party worker URLs to self-hosted endpoint on our own worker
-        xml = xml.replaceAll('https://pbb2.ashtonbabol99.workers.dev/api/stream/', `${origin}/api/stream/`);
+        // Rewrite third-party worker URLs (stream, akamai, time) to our own self-hosted worker endpoints
+        xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/(?:stream|akamai)\//g, `${origin}/api/stream/`);
+        xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/time/g, `${origin}/api/time`);
         manifestCache.set(meta.alias, { xml, time: now });
         return new Response(xml, {
           status: 200,
@@ -306,8 +307,20 @@ export default {
     const url = new URL(request.url);
     const pathname = url.pathname;
 
-    // 1. Self-Hosted Chunk Proxy Route: /api/stream/:camOrB64/:filename or /stream/:camOrB64/:filename
-    const chunkMatch = pathname.match(/^\/(?:api\/)?stream\/([^\/]+)\/([^\/]+)$/i);
+    // 0. Time Sync Route: /api/time
+    if (pathname === '/api/time') {
+      return new Response(new Date().toISOString(), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store'
+        }
+      });
+    }
+
+    // 1. Self-Hosted Chunk Proxy Route: /api/stream/ or /api/akamai/
+    const chunkMatch = pathname.match(/^\/(?:api\/)?(?:stream|akamai)\/([^\/]+)\/([^\/]+)$/i);
     if (chunkMatch) {
       return handleStreamChunk(chunkMatch[1], chunkMatch[2], request);
     }
