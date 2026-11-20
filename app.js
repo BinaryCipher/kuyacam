@@ -266,12 +266,13 @@
             <span class="camno">CAM ${cam.number}</span>
             <span class="camname">${cam.name}</span>
             <span class="badge live">LIVE</span>
+            <span class="badge health health-good" id="health-badge-${index}">● OPTIMAL</span>
             <span class="badge zoom" id="zoom-badge-${index}" style="display:none;">1.0×</span>
             <span class="badge boost" id="boost-badge-${index}" style="display:none;">BOOST 200%</span>
             ${cam.kid && cam.key ? '<span class="badge drm" title="ClearKey DRM Protected">DRM</span>' : ''}
           </div>
           <div class="r">
-            <span id="stats-${index}">--</span>
+            <div id="stats-${index}" class="stats-telemetry"><span class="pill res">1080p</span></div>
             <small>${cam.description || ''}</small>
           </div>
         </div>
@@ -939,6 +940,92 @@
     });
   }
   setInterval(watchdog, WATCH_MS);
+
+  // Phase 5: Real-Time Stream Health & Telemetry Engine
+  function updateTelemetry() {
+    let liveCamsCount = 0;
+    players.forEach((p, index) => {
+      if (!p || !p.video) return;
+      const v = p.video;
+      const statsEl = $(`#stats-${index}`);
+      const healthBadge = $(`#health-badge-${index}`);
+
+      if (!p.ready || p.err || v.readyState === 0) {
+        if (healthBadge) {
+          healthBadge.className = 'badge health health-bad';
+          healthBadge.textContent = '✖ OFFLINE';
+        }
+        if (statsEl) statsEl.innerHTML = '<span class="pill">CONNECTING</span>';
+        return;
+      }
+
+      // Calculate real-time forward buffer cushion
+      let bufAhead = 0;
+      const ct = v.currentTime;
+      if (v.buffered && v.buffered.length > 0) {
+        for (let b = 0; b < v.buffered.length; b++) {
+          if (v.buffered.start(b) <= ct + 0.25 && ct <= v.buffered.end(b)) {
+            bufAhead = Math.max(0, v.buffered.end(b) - ct);
+            break;
+          }
+        }
+      }
+
+      const isPaused = v.paused;
+      const isBuffering = v.readyState < 3 && !isPaused;
+      const isHealthy = bufAhead >= 3.0 && !isBuffering && !isPaused;
+
+      if (!isPaused && v.readyState >= 2 && !p.err) {
+        liveCamsCount++;
+      }
+
+      if (healthBadge) {
+        if (isBuffering || bufAhead < 2.0) {
+          healthBadge.className = 'badge health health-warn';
+          healthBadge.textContent = '▲ BUFFERING';
+        } else if (isHealthy) {
+          healthBadge.className = 'badge health health-good';
+          healthBadge.textContent = '● OPTIMAL';
+        } else {
+          healthBadge.className = 'badge health health-warn';
+          healthBadge.textContent = '● CATCHING UP';
+        }
+      }
+
+      if (statsEl) {
+        const height = v.videoHeight || 1080;
+        let bitrateStr = '';
+        let dropsStr = '';
+        if (p.player && p.player.getStats) {
+          try {
+            const shakaStats = p.player.getStats();
+            if (shakaStats && shakaStats.streamBandwidth) {
+              bitrateStr = `<span class="pill bitrate">${(shakaStats.streamBandwidth / 1000000).toFixed(1)}M</span>`;
+            }
+            if (shakaStats && shakaStats.droppedFrames > 0) {
+              dropsStr = `<span class="pill drops" title="Dropped frames">-${shakaStats.droppedFrames}</span>`;
+            }
+          } catch {}
+        }
+
+        const bufColor = bufAhead >= 4 ? '#34d399' : bufAhead >= 2 ? '#fde047' : '#f87171';
+        statsEl.innerHTML = `
+          <span class="pill res">${height}p</span>
+          <span class="pill buf" style="color:${bufColor}">${bufAhead.toFixed(1)}s buf</span>
+          ${bitrateStr}
+          ${dropsStr}
+        `;
+      }
+    });
+
+    // Update global header health tag
+    const headerHealthTag = $('#systemHealthTag');
+    if (headerHealthTag) {
+      headerHealthTag.textContent = `● ${liveCamsCount}/4 LIVE`;
+      headerHealthTag.className = 'tag health-tag' + (liveCamsCount === 4 ? '' : liveCamsCount > 0 ? ' warning' : ' danger');
+    }
+  }
+  setInterval(updateTelemetry, 1000);
 
   // Returning to a background tab: timers were throttled, so playback is stalled or far behind live.
   // Only fix a playhead that fell outside the buffer; never seek toward the live end, that drains the cushion.

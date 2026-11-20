@@ -120,8 +120,9 @@ class StreamProvider {
 
   rewriteManifest(xml, alias, maxQuality) {
     // Point all media and initialization URLs to our local chunk proxy: /stream/:alias/:filename
-    let out = xml.replace(/media="(?:\/stream\/[^/]+\/)?([^"?]+)(?:\?[^"]*)?"/g, `media="/stream/${alias}/$1"`);
-    out = out.replace(/initialization="(?:\/stream\/[^/]+\/)?([^"?]+)(?:\?[^"]*)?"/g, `initialization="/stream/${alias}/$1?v=clr2"`);
+    // Robust against bare filenames, relative paths, or full CDN/worker URLs in upstream manifest
+    let out = xml.replace(/media="([^"?]*\/)?([^"/\\?]+)(?:\?[^"]*)?"/g, `media="/stream/${alias}/$2"`);
+    out = out.replace(/initialization="([^"?]*\/)?([^"/\\?]+)(?:\?[^"]*)?"/g, `initialization="/stream/${alias}/$2?v=clr2"`);
 
     // Remove any external BaseURL that could divert the browser
     out = out.replace(/<BaseURL>[^<]+<\/BaseURL>/gi, '');

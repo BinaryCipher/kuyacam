@@ -155,6 +155,25 @@ header.show-header {
   font-weight: 700;
 }
 
+.brand .tag.health-tag {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+  color: #a7f3d0;
+  transition: all 0.25s ease;
+}
+
+.brand .tag.health-tag.warning {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.brand .tag.health-tag.danger {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
 .grp {
   display: flex;
   align-items: center;
@@ -523,6 +542,42 @@ video.fit-cover {
   background: rgba(255, 255, 255, 0.12);
 }
 
+.badge.health {
+  font-weight: 700;
+  letter-spacing: .04em;
+  transition: all 0.2s ease;
+}
+
+.badge.health.health-good {
+  border-color: #10b981;
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.22);
+}
+
+.badge.health.health-warn {
+  border-color: #f59e0b;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.25);
+  animation: pulse-warn 1.5s infinite;
+}
+
+.badge.health.health-bad {
+  border-color: #ef4444;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.25);
+  animation: pulse-bad 1s infinite;
+}
+
+@keyframes pulse-warn {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@keyframes pulse-bad {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
 .dot {
   width: 7px;
   height: 7px;
@@ -539,6 +594,50 @@ video.fit-cover {
 .osd .r {
   text-align: right;
   font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-end;
+}
+
+.osd .r .stats-telemetry {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: #e5e7eb;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.osd .r .stats-telemetry .pill {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 5px;
+  border-radius: 2px;
+  color: #d1d5db;
+  font-size: 10px;
+}
+
+.osd .r .stats-telemetry .pill.res {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  font-weight: 700;
+}
+
+.osd .r .stats-telemetry .pill.buf {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.osd .r .stats-telemetry .pill.bitrate {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+}
+
+.osd .r .stats-telemetry .pill.drops {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.15);
 }
 
 .osd .r small {
