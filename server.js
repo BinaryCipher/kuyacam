@@ -65,9 +65,10 @@ async function handleManifest(req, res, parsedUrl) {
   }
   const alias = provider.normalizeAlias(rawId);
   const srv = provider.normalizeServer(query.srv || query.server || 's1');
+  const maxQuality = query.q || query.quality || null;
 
   try {
-    const xml = await provider.getManifest(alias, srv);
+    const xml = await provider.getManifest(alias, srv, maxQuality);
     res.writeHead(200, {
       'Content-Type': 'application/dash+xml; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate'
@@ -113,13 +114,12 @@ async function handleChunk(req, res, parsedUrl) {
     if (chunk.buffer) {
       res.end(chunk.buffer);
     } else if (chunk.stream) {
-      const reader = chunk.stream.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(Buffer.from(value));
-      }
-      res.end();
+      chunk.stream.pipe(res);
+      req.on('close', () => {
+        if (!res.writableEnded && chunk.stream.destroy) {
+          chunk.stream.destroy();
+        }
+      });
     } else {
       res.end();
     }

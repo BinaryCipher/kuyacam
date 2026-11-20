@@ -831,9 +831,9 @@
           },
           abr: {
             enabled: true,
-            defaultBandwidthEstimate: 4000000,
-            useNetworkInformation: false,
-            restrictions: { maxHeight: 720 }
+            defaultBandwidthEstimate: 6000000,
+            useNetworkInformation: true,
+            restrictions: {}
           }
         });
 
@@ -858,13 +858,15 @@
       // Apply initial audio boost
       applyAudioBoost(p, p.boost || state.globalBoost || 1.0);
 
-      // Track resolution on playing
-      p.video.addEventListener('playing', () => {
+      // Track resolution on playing & dynamic quality change
+      const updateResBadge = () => {
         if (loadingEl) loadingEl.classList.add('hidden');
         if (statsEl && p.video.videoHeight) {
           statsEl.textContent = `${p.video.videoHeight}p`;
         }
-      }, { once: true });
+      };
+      p.video.addEventListener('playing', updateResBadge);
+      p.video.addEventListener('resize', updateResBadge);
 
     } catch (e) {
       console.warn(`Camera ${cam.number} load error:`, e);
@@ -872,9 +874,12 @@
       if (loadingEl) {
         loadingEl.innerHTML = `
           <b style="color:var(--live);">CAM ${cam.number} OFFLINE</b>
-          <span style="font-size:10px;margin-top:4px;">Check URL or ClearKey</span>
+          <span style="font-size:10px;margin-top:4px;">Auto-reconnecting...</span>
         `;
       }
+      setTimeout(() => {
+        if (p.err && players[index] === p) playCam(index);
+      }, 3000);
     }
   }
 
