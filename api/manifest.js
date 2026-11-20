@@ -1,9 +1,30 @@
 /**
  * Dynamic MPEG-DASH Manifest Proxy
  * Path: /api/manifest
- * Fetches real-time signed manifests from pbblive.top with full CORS support.
+ * Fetches real-time signed manifests from pbbcollab.com with full CORS support.
+ * Upstream URL format: https://pbbcollab.com/api/live/mpd/{alias}.mpd?srv={s1-s4}
  */
 const https = require('https');
+
+const ALIAS_MAP = {
+  '1': 'all',
+  'cam1': 'all',
+  'cam-1': 'all',
+  'all': 'all',
+  '2': 'din',
+  'cam2': 'din',
+  'cam-2': 'din',
+  'din': 'din',
+  'dining': 'din',
+  '3': 'ext',
+  'cam3': 'ext',
+  'cam-3': 'ext',
+  'ext': 'ext',
+  '4': 'main',
+  'cam4': 'main',
+  'cam-4': 'main',
+  'main': 'main'
+};
 
 module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') {
@@ -13,8 +34,16 @@ module.exports = async (req, res) => {
     return res.status(204).end();
   }
 
-  const id = req.query.id || 'all';
-  const targetUrl = `https://pbblive.top/api/manifest?id=${encodeURIComponent(id)}`;
+  const rawId = String(req.query.id || req.query.stream || 'all').toLowerCase().replace(/\.mpd$/i, '');
+  const alias = ALIAS_MAP[rawId] || rawId || 'all';
+
+  // Server selection: s1, s2, s3, s4 (defaults to s1)
+  let srv = String(req.query.srv || req.query.server || 's1').toLowerCase();
+  if (!/^s[1-4]$/.test(srv)) {
+    srv = 's1';
+  }
+
+  const targetUrl = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${encodeURIComponent(srv)}`;
 
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Content-Type', 'application/dash+xml; charset=utf-8');
@@ -23,8 +52,8 @@ module.exports = async (req, res) => {
   https.get(targetUrl, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-      'Referer': 'https://pbblive.top/pbb3/',
-      'Origin': 'https://pbblive.top'
+      'Referer': 'https://pbbcollab.com/live',
+      'Origin': 'https://pbbcollab.com'
     }
   }, (upstream) => {
     res.status(upstream.statusCode);

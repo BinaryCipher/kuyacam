@@ -13,7 +13,8 @@
     fit: 'contain', // 'contain' or 'cover'
     solo: true,     // Solo audio: unmuting one camera mutes the others
     hideCam4: false,// Option to hide Cam 4
-    globalBoost: 1.0// Audio boost multiplier: 1.0, 1.5, 2.0, 3.0
+    globalBoost: 1.0,// Audio boost multiplier: 1.0, 1.5, 2.0, 3.0
+    server: 's1'    // Active stream server: 's1', 's2', 's3', 's4'
   };
 
   const store = {
@@ -42,6 +43,12 @@
   };
 
   const state = Object.assign({}, DEFAULT_STATE, store.getState() || {});
+  const urlSrv = new URLSearchParams(window.location.search).get('srv') || new URLSearchParams(window.location.search).get('server');
+  if (urlSrv && /^s[1-4]$/i.test(urlSrv)) {
+    state.server = urlSrv.toLowerCase();
+  } else if (!state.server || !/^s[1-4]$/.test(state.server)) {
+    state.server = 's1';
+  }
   let cams = store.getCams() || JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
 
   const $ = selector => document.querySelector(selector);
@@ -194,9 +201,41 @@
 
     buildTiles();
     applyLayout();
+    updateServerUI();
     wireHeaderEvents();
     wireKeyboard();
     wireAuthEvents();
+  }
+
+  // Resolve stream URL for camera and active server (s1 - s4)
+  function resolveStreamUrl(rawUrl, index) {
+    const aliases = ['all', 'din', 'ext', 'main'];
+    const alias = aliases[index] || 'all';
+    let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
+    const srv = state.server || 's1';
+    if (streamUrl.indexOf('srv=') === -1) {
+      streamUrl += (streamUrl.indexOf('?') === -1 ? '?' : '&') + `srv=${srv}`;
+    } else {
+      streamUrl = streamUrl.replace(/srv=s[1-4]/i, `srv=${srv}`);
+    }
+    return streamUrl;
+  }
+
+  async function setServer(srv) {
+    const clean = String(srv || '').toLowerCase();
+    if (!/^s[1-4]$/.test(clean)) return;
+    if (state.server === clean) return;
+    state.server = clean;
+    store.setState(state);
+    updateServerUI();
+    toast(`Switched to Server ${clean.toUpperCase()}`);
+    await reloadAllFeeds();
+  }
+
+  function updateServerUI() {
+    $$('#serverGrp button').forEach(b => {
+      b.classList.toggle('on', b.dataset.server === state.server);
+    });
   }
 
   // Build the 4 Camera Surveillance Tiles
@@ -269,13 +308,16 @@
       let player = null;
 
       if (window.PBBStream) {
+        const aliases = ['all', 'din', 'ext', 'main'];
         const pbbCams = cams.map((c, i) => {
           const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
           const isOldKey = c.key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5";
+          const alias = aliases[i] || 'all';
           return {
             id: i + 1,
+            alias: alias,
             name: c.name,
-            mpdUrl: c.url,
+            mpdUrl: resolveStreamUrl(c.url, i),
             keyId: (isOldKey || !c.kid) && defCam ? defCam.keyId : c.kid,
             key: (isOldKey || !c.key) && defCam ? defCam.key : c.key
           };
@@ -283,6 +325,7 @@
         player = new PBBStream({
           video,
           cameras: pbbCams,
+          server: state.server || 's1',
           // touch devices decode 4 streams at once: ask for a lighter rendition (?q=720 overrides; no match falls back to the first)
           quality: +new URLSearchParams(location.search).get('q') || (matchMedia('(pointer: coarse)').matches ? 360 : 0)
         });
@@ -714,19 +757,23 @@
 
     try {
       if (window.PBBStream && p.player instanceof PBBStream) {
-        // Update PBBStream cameras config
+        // Update PBBStream cameras config with active server
+        p.player.server = state.server || 's1';
+        const aliases = ['all', 'din', 'ext', 'main'];
         p.player.cameras = cams.map((c, i) => {
           const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
           const isOldKey = c.key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5";
+          const alias = aliases[i] || 'all';
           return {
             id: i + 1,
+            alias: alias,
             name: c.name,
-            mpdUrl: c.url,
+            mpdUrl: resolveStreamUrl(c.url, i),
             keyId: (isOldKey || !c.kid) && defCam ? defCam.keyId : c.kid,
             key: (isOldKey || !c.key) && defCam ? defCam.key : c.key
           };
         });
-        await p.player.start(index + 1);
+        await p.player.start(index + 1, state.server || 's1');
         p.ready = true;
         p.err = false;
         if (loadingEl) loadingEl.classList.add('hidden');
@@ -751,9 +798,10 @@
           }
         });
 
-        // Load MPEG-DASH (.mpd) or HLS
-        const mimeType = (cam.url.includes('.mpd') || cam.url.includes('manifest')) ? 'application/dash+xml' : undefined;
-        await p.player.load(cam.url, null, mimeType);
+        // Load MPEG-DASH (.mpd) or HLS with server option
+        const targetUrl = resolveStreamUrl(cam.url, index);
+        const mimeType = (targetUrl.includes('.mpd') || targetUrl.includes('manifest')) ? 'application/dash+xml' : undefined;
+        await p.player.load(targetUrl, null, mimeType);
         p.ready = true;
         p.err = false;
         if (loadingEl) loadingEl.classList.add('hidden');
@@ -1120,6 +1168,13 @@
     if (toggleCam4Btn) {
       toggleCam4Btn.addEventListener('click', toggleCam4);
     }
+
+    // Server selection in header (S1, S2, S3, S4)
+    $('#serverGrp')?.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn || !btn.dataset.server) return;
+      setServer(btn.dataset.server);
+    });
 
     // Audio Boost in header
     const globalBoostBtn = $('#globalBoostBtn');

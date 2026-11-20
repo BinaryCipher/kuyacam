@@ -19,12 +19,13 @@
    * ------------------------------------------------------------------ */
   // Optional backup MPD source. Set window.PBB_FALLBACK_MPD to a real static
   // manifest URL if the primary Akamai source is unavailable.
-  var FALLBACK_MPD_URL = "";
+  var FALLBACK_MPD_URL = "https://pbbcollab.com/api/live/mpd/all.mpd?srv=s1";
 
   var PBB_CAMERAS = [
     {
       id: 1,
       name: "All Access Live",
+      alias: "all",
       mpdUrl: "/manifest/cam-1.mpd",
       keyId: "b75e0a8315d0499b834c00a3d5b91935",
       key: "39876c3c4f32a11dee56078febbb67dd"
@@ -32,6 +33,7 @@
     {
       id: 2,
       name: "Dining Area",
+      alias: "din",
       mpdUrl: "/manifest/cam-2.mpd",
       keyId: "ea6588d030c94ca89925ac0c49974430",
       key: "3e6de4afee1eff8e14f9506b76ac9ee6"
@@ -39,6 +41,7 @@
     {
       id: 3,
       name: "External Den",
+      alias: "ext",
       mpdUrl: "/manifest/cam-3.mpd",
       keyId: "b750a40736a24e60b5a4f256208b92c5",
       key: "af07292597f692726dcac2bd297ddf8e"
@@ -46,6 +49,7 @@
     {
       id: 4,
       name: "Living Area",
+      alias: "main",
       mpdUrl: "/manifest/cam-4.mpd",
       keyId: "1044e7ece2d741bcafe80d8613da104f",
       key: "f5e17f169ff05ea40c5d3f065f523942"
@@ -484,6 +488,8 @@
     this.cameras = o.cameras || PBB_CAMERAS;
     this.video = o.video || null;
     this.quality = Number(o.quality) || 0;
+    this.server = String(o.server || "s1").toLowerCase();
+    if (!/^s[1-4]$/.test(this.server)) this.server = "s1";
     this.mediaSource = null;
     this.buffers = {};
     this.cryptoKey = null;
@@ -497,6 +503,13 @@
     this.gen = 0;
     if (!this.video) this._buildUI();
   }
+
+  PBBStream.prototype.setServer = function (srv) {
+    var clean = String(srv || "").toLowerCase();
+    if (/^s[1-4]$/.test(clean)) {
+      this.server = clean;
+    }
+  };
 
   PBBStream.prototype._buildUI = function () {
     var self = this;
@@ -575,9 +588,14 @@
     throw lastErr || new Error("fetch failed");
   };
 
-  PBBStream.prototype.start = async function (camId) {
+  PBBStream.prototype.start = async function (camId, srv) {
     this.gen++;
     await this.stop();
+
+    if (srv && /^s[1-4]$/i.test(srv)) {
+      this.server = String(srv).toLowerCase();
+    }
+    var currentSrv = this.server || "s1";
 
     this.camera = this.cameras.filter(function (c) { return c.id === Number(camId); })[0];
     if (!this.camera) throw new Error("Unknown camera " + camId);
@@ -587,15 +605,22 @@
       "raw", hexToBytes(this.camera.key), { name: "AES-CTR" }, false, ["decrypt"]
     );
 
-    this.log("camera " + this.camera.id + " — " + this.camera.name);
+    this.log("camera " + this.camera.id + " — " + this.camera.name + " (" + currentSrv.toUpperCase() + ")");
     var mpdUrlUsed = this.camera.mpdUrl;
+    if (mpdUrlUsed) {
+      if (mpdUrlUsed.indexOf("srv=") === -1) {
+        mpdUrlUsed += (mpdUrlUsed.indexOf("?") === -1 ? "?" : "&") + "srv=" + currentSrv;
+      } else {
+        mpdUrlUsed = mpdUrlUsed.replace(/srv=s[1-4]/i, "srv=" + currentSrv);
+      }
+    }
     var mpdRes;
     try {
       mpdRes = await this._fetch(mpdUrlUsed);
     } catch (e) {
-      var fallback = global.PBB_FALLBACK_MPD || FALLBACK_MPD_URL;
-      if (!fallback) throw e;
-      this.log("primary source failed — trying fallback");
+      var alias = this.camera.alias || (this.camera.id === 1 ? "all" : this.camera.id === 2 ? "din" : this.camera.id === 3 ? "ext" : "main");
+      var fallback = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${currentSrv}`;
+      this.log("primary source failed — trying fallback (" + currentSrv.toUpperCase() + ")");
       mpdUrlUsed = fallback;
       mpdRes = await this._fetch(mpdUrlUsed);
     }
@@ -679,7 +704,16 @@
 
   PBBStream.prototype._refreshManifest = async function () {
     if (!this.running) return;
-    var res = await this._fetch(this.mpdUrlUsed || this.camera.mpdUrl);
+    var currentSrv = this.server || "s1";
+    var refreshUrl = this.mpdUrlUsed || this.camera.mpdUrl;
+    if (refreshUrl) {
+      if (refreshUrl.indexOf("srv=") === -1) {
+        refreshUrl += (refreshUrl.indexOf("?") === -1 ? "?" : "&") + "srv=" + currentSrv;
+      } else {
+        refreshUrl = refreshUrl.replace(/srv=s[1-4]/i, "srv=" + currentSrv);
+      }
+    }
+    var res = await this._fetch(refreshUrl);
     var serverNow = res.date ? Date.parse(res.date) : Date.now();
     var m = parseMpd(new TextDecoder().decode(res.bytes), this.manifest.baseUrl, serverNow, this.quality);
     if (!m.video.startNumber) return;

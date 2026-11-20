@@ -220,9 +220,16 @@ async function handleMpdRequest(streamParam, request, env) {
     return new Response(`Unknown stream: ${streamParam}`, { status: 404 });
   }
 
+  // Server selection: s1, s2, s3, s4 (defaults to s1)
+  let srv = (url.searchParams.get('srv') || url.searchParams.get('server') || 's1').toLowerCase();
+  if (!/^s[1-4]$/.test(srv)) {
+    srv = 's1';
+  }
+
   // 1. Check local cache (valid for 3 seconds)
   const now = Date.now();
-  const cached = manifestCache.get(meta.alias);
+  const cacheKey = `${meta.alias}_${srv}`;
+  const cached = manifestCache.get(cacheKey);
   if (cached && now - cached.time < 3000) {
     return new Response(cached.xml, {
       status: 200,
@@ -234,27 +241,30 @@ async function handleMpdRequest(streamParam, request, env) {
     });
   }
 
-  // 2. Try fetching live dynamic manifest from pbblive.top upstream
+  // 2. Fetch live dynamic manifest from pbbcollab.com upstream
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 2500);
-    const upstream = await fetch(`https://pbblive.top/api/manifest?id=${meta.alias}`, {
+    const upstreamUrl = `https://pbbcollab.com/api/live/mpd/${meta.alias}.mpd?srv=${srv}`;
+
+    let upstream = await fetch(upstreamUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': 'https://pbblive.top/',
-        'Origin': 'https://pbblive.top'
+        'Referer': 'https://pbbcollab.com/live',
+        'Origin': 'https://pbbcollab.com'
       },
       signal: controller.signal
     });
+
     clearTimeout(timeout);
 
-    if (upstream.ok) {
+    if (upstream && upstream.ok) {
       let xml = await upstream.text();
       if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
         // Rewrite third-party worker URLs (stream, akamai, time) to our own self-hosted worker endpoints
         xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/(?:stream|akamai)\//g, `${origin}/api/stream/`);
         xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/time/g, `${origin}/api/time`);
-        manifestCache.set(meta.alias, { xml, time: now });
+        manifestCache.set(cacheKey, { xml, time: now });
         return new Response(xml, {
           status: 200,
           headers: {
@@ -266,7 +276,7 @@ async function handleMpdRequest(streamParam, request, env) {
       }
     }
   } catch (e) {
-    console.warn(`[manifest] Upstream pbblive fetch failed for ${meta.alias}, using generator:`, e.message);
+    console.warn(`[manifest] Upstream pbbcollab fetch failed for ${meta.alias} (${srv}), using generator:`, e.message);
   }
 
   // 3. Fallback: generate valid DASH MPD pointing to our own self-hosted chunk proxy
@@ -335,6 +345,12 @@ export default {
     const manifestMatch = pathname.match(/^\/manifest\/([^\/]+)$/i);
     if (manifestMatch) {
       return handleMpdRequest(manifestMatch[1], request, env);
+    }
+
+    // 3b. Upstream matching route: /api/live/mpd/:stream.mpd or /api/live/mpd/:stream
+    const liveMpdMatch = pathname.match(/^\/api\/live\/mpd\/([^\/]+)$/i);
+    if (liveMpdMatch) {
+      return handleMpdRequest(liveMpdMatch[1], request, env);
     }
 
     // 4. API Manifest Route: /api/manifest?id=... or ?stream=...
