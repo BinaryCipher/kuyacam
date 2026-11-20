@@ -1,10 +1,11 @@
 /**
  * Kuya Cam · Local Standalone Server
  * 
- * Powered by pbbcollab.live:
- * - Dynamic session handshake with https://www.pbbcollab.live/api/streams/session
- * - Transparent zero-CORS MPD proxy & segment relay
- * - Localhost web server for 24/7 uninterrupted multi-cam surveillance
+ * Powered by Direct-from-Akamai Stream Provider (provider.js):
+ * - Direct Akamai CDN live chunk streaming (absp-live.akamaized.net)
+ * - Zero 3rd-party chunk rate limits or maintenance pauses
+ * - Clean MPEG-DASH manifest proxy with sanitized CORS
+ * - Full ClearKey DRM (KID:KEY) support for all 4 cameras
  * - Zero external npm dependencies!
  * 
  * Usage:
@@ -15,15 +16,13 @@
  */
 
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
-const crypto = require('crypto');
+const provider = require('./provider');
 
 const PORT = process.env.PORT || 3000;
 const ROOT_DIR = __dirname;
-const UPSTREAM_ORIGIN = 'https://www.pbbcollab.live';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -38,105 +37,6 @@ const MIME_TYPES = {
   '.mp4': 'video/mp4',
   '.mpd': 'application/dash+xml; charset=utf-8'
 };
-
-const ALIAS_MAP = {
-  '1': 'all', 'cam1': 'all', 'cam-1': 'all', 'all': 'all',
-  '2': 'din', 'cam2': 'din', 'cam-2': 'din', 'din': 'din', 'dining': 'din',
-  '3': 'ext', 'cam3': 'ext', 'cam-3': 'ext', 'ext': 'ext',
-  '4': 'main', 'cam4': 'main', 'cam-4': 'main', 'main': 'main'
-};
-
-// In-memory cache for live camera sessions
-const sessionCache = {
-  s1: { streams: {}, expiresAt: 0, fetching: null },
-  s2: { streams: {}, expiresAt: 0, fetching: null }
-};
-
-function buildRandomizedSessionPayload(serverKey = 's1') {
-  const randBytes = crypto.randomBytes(13);
-  let k = '';
-  for (let i = 0; i < 12; i++) k += randBytes[i].toString(16).padStart(2, '0');
-  const modeBit = (serverKey === 's2') ? 1 : 0;
-  const tagByte = (randBytes[12] & 0xfe) | (modeBit ^ (randBytes[0] & 1));
-  const tVal = (Date.now() & 0xffff).toString(16).padStart(4, '0');
-  const raw = tagByte.toString(16).padStart(2, '0') + ':' + k.slice(0, 8) + ':' + tVal;
-  let xored = '';
-  for (let i = 0; i < raw.length; i++) {
-    xored += String.fromCharCode(raw.charCodeAt(i) ^ k.charCodeAt(i % k.length) ^ 0x3C);
-  }
-  return JSON.stringify({ k, v: Buffer.from(xored, 'latin1').toString('base64') });
-}
-
-function decodeSessionToken(tokenB64, nonce) {
-  const binary = Buffer.from(tokenB64, 'base64').toString('latin1');
-  let raw = '';
-  for (let i = 0; i < binary.length; i++) {
-    raw += String.fromCharCode(binary.charCodeAt(i) ^ 0x5A ^ nonce.charCodeAt(i % nonce.length));
-  }
-  const parts = raw.split(':');
-  return { kid: parts[0] || '', key: parts[1] || '' };
-}
-
-async function getLiveSession(serverKey = 's1') {
-  const srv = (serverKey === 's2') ? 's2' : 's1';
-  const entry = sessionCache[srv];
-
-  if (entry.expiresAt > Date.now() + 60000 && Object.keys(entry.streams).length > 0) {
-    return entry.streams;
-  }
-
-  if (entry.fetching) {
-    return entry.fetching;
-  }
-
-  entry.fetching = (async () => {
-    try {
-      const payload = buildRandomizedSessionPayload(srv);
-      const res = await fetch(`${UPSTREAM_ORIGIN}/api/streams/session`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-PBB-Client': 'v3',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-        },
-        body: payload
-      });
-
-      if (!res.ok) {
-        throw new Error(`Session handshake error HTTP ${res.status}`);
-      }
-
-      const data = await res.json();
-      const nonce = data.nonce || '';
-      const mapped = {};
-
-      for (const [camKey, desc] of Object.entries(data.streams || {})) {
-        const creds = decodeSessionToken(desc.token || '', nonce);
-        const endpoint = desc.endpoint || '';
-        // Extract token from endpoint: e.g. /stream/{token}/manifest.mpd
-        const tokenMatch = endpoint.match(/\/stream\/([^/]+)/);
-        const token = tokenMatch ? tokenMatch[1] : '';
-
-        mapped[camKey] = {
-          alias: camKey,
-          endpoint: endpoint,
-          token: token,
-          kid: creds.kid,
-          key: creds.key
-        };
-      }
-
-      const ttlSec = Number(data.expiresInSec) || 3600;
-      entry.streams = mapped;
-      entry.expiresAt = Date.now() + (ttlSec * 1000) - 30000;
-      return mapped;
-    } finally {
-      entry.fetching = null;
-    }
-  })();
-
-  return entry.fetching;
-}
 
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -163,36 +63,11 @@ async function handleManifest(req, res, parsedUrl) {
     const match = parsedUrl.pathname.match(/^\/manifest\/([^/.]+)/);
     if (match) rawId = match[1];
   }
-  const alias = ALIAS_MAP[String(rawId).toLowerCase()] || 'all';
-  const srv = String(query.srv || query.server || 's1').toLowerCase() === 's2' ? 's2' : 's1';
+  const alias = provider.normalizeAlias(rawId);
+  const srv = provider.normalizeServer(query.srv || query.server || 's1');
 
   try {
-    const streams = await getLiveSession(srv);
-    const cam = streams[alias] || streams['all'];
-
-    if (!cam || !cam.endpoint) {
-      throw new Error(`No live endpoint found for camera [${alias}]`);
-    }
-
-    const upstreamUrl = `${UPSTREAM_ORIGIN}${cam.endpoint}`;
-    const mpdRes = await fetch(upstreamUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': `${UPSTREAM_ORIGIN}/`
-      }
-    });
-
-    if (!mpdRes.ok) {
-      throw new Error(`Upstream MPD returned HTTP ${mpdRes.status}`);
-    }
-
-    let xml = await mpdRes.text();
-
-    // Rewrite relative or absolute chunk URLs to our local chunk route
-    // e.g. media="manifest_1080p_$Number$.mp4" -> media="/stream/{alias}/manifest_1080p_$Number$.mp4"
-    xml = xml.replace(/media="(?:\/stream\/[^/]+\/)?([^"]+)"/g, `media="/stream/${alias}/$1"`);
-    xml = xml.replace(/initialization="(?:\/stream\/[^/]+\/)?([^"]+)"/g, `initialization="/stream/${alias}/$1"`);
-
+    const xml = await provider.getManifest(alias, srv);
     res.writeHead(200, {
       'Content-Type': 'application/dash+xml; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate'
@@ -207,7 +82,7 @@ async function handleManifest(req, res, parsedUrl) {
 
 /**
  * Handle Live Media Chunks (.mp4 video and audio segments):
- * /stream/:alias/:filename
+ * /stream/:alias/:filename (Fetched directly from Akamai CDN)
  */
 async function handleChunk(req, res, parsedUrl) {
   setCorsHeaders(res);
@@ -218,7 +93,7 @@ async function handleChunk(req, res, parsedUrl) {
   }
 
   const parts = parsedUrl.pathname.replace(/^\/stream\//, '').split('/');
-  const alias = ALIAS_MAP[parts[0]] || parts[0];
+  const alias = provider.normalizeAlias(parts[0]);
   const filename = parts.slice(1).join('/');
 
   if (!alias || !filename) {
@@ -228,47 +103,26 @@ async function handleChunk(req, res, parsedUrl) {
   }
 
   try {
-    // Get live token from cache
-    const streams = await getLiveSession('s1');
-    const cam = streams[alias] || streams['all'];
-    const token = cam ? cam.token : alias;
+    const chunk = await provider.getChunk(alias, filename, req.headers.range);
 
-    const upstreamUrl = `${UPSTREAM_ORIGIN}/stream/${token}/${filename}`;
-
-    const headers = {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      'Referer': `${UPSTREAM_ORIGIN}/`
-    };
-    if (req.headers.range) {
-      headers.range = req.headers.range;
-    }
-
-    const upstreamRes = await fetch(upstreamUrl, { headers });
-
-    const resHeaders = {};
+    const resHeaders = Object.assign({}, chunk.headers);
     setCorsHeaders({ setHeader: (k, v) => { resHeaders[k] = v; } });
 
-    resHeaders['Content-Type'] = upstreamRes.headers.get('content-type') || 'video/mp4';
-    if (upstreamRes.headers.get('content-length')) {
-      resHeaders['Content-Length'] = upstreamRes.headers.get('content-length');
-    }
-    if (upstreamRes.headers.get('content-range')) {
-      resHeaders['Content-Range'] = upstreamRes.headers.get('content-range');
-    }
-    if (upstreamRes.headers.get('accept-ranges')) {
-      resHeaders['Accept-Ranges'] = upstreamRes.headers.get('accept-ranges');
-    }
-    resHeaders['Cache-Control'] = 'public, max-age=31536000, immutable';
+    res.writeHead(chunk.status, resHeaders);
 
-    res.writeHead(upstreamRes.status, resHeaders);
-
-    const reader = upstreamRes.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      res.write(Buffer.from(value));
+    if (chunk.buffer) {
+      res.end(chunk.buffer);
+    } else if (chunk.stream) {
+      const reader = chunk.stream.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        res.write(Buffer.from(value));
+      }
+      res.end();
+    } else {
+      res.end();
     }
-    res.end();
   } catch (err) {
     console.error(`[chunk] Error relaying ${alias}/${filename}:`, err.message);
     if (!res.headersSent) {
@@ -369,8 +223,8 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, () => {
   console.log('='.repeat(55));
-  console.log(` 🟡 Kuya Cam Local Server is RUNNING!`);
+  console.log(` 🟡 Kuya Cam Direct-Akamai Relay is RUNNING!`);
   console.log(` 🌐 Open in your browser: http://localhost:${PORT}`);
-  console.log(` 🎥 Live MPD Source: https://www.pbbcollab.live`);
+  console.log(` ⚡ Direct CDN Chunks: absp-live.akamaized.net`);
   console.log('='.repeat(55));
 });
