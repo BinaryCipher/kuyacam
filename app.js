@@ -1234,6 +1234,40 @@
       }
     });
 
+    const pipBtn = $('#pipBtn');
+    if (document.pictureInPictureEnabled && HTMLVideoElement.prototype.requestPictureInPicture) {
+      const setPiPActive = active => {
+        pipBtn.classList.toggle('on', active);
+        pipBtn.setAttribute('aria-pressed', String(active));
+      };
+
+      pipBtn.hidden = false;
+      pipBtn.addEventListener('click', async () => {
+        if (pipBtn.disabled) return;
+        const video = players[state.main]?.video;
+        const isActive = document.pictureInPictureElement;
+        if (!isActive && (!video?.videoWidth || video.readyState < HTMLMediaElement.HAVE_METADATA)) {
+          toast('Wait for the main camera to load before opening Picture-in-Picture.');
+          return;
+        }
+
+        pipBtn.disabled = true;
+        try {
+          if (isActive) {
+            await document.exitPictureInPicture();
+          } else {
+            await video.requestPictureInPicture();
+            video.addEventListener('leavepictureinpicture', () => setPiPActive(false), { once: true });
+          }
+        } catch {
+          toast('Could not toggle Picture-in-Picture.');
+        } finally {
+          setPiPActive(Boolean(document.pictureInPictureElement));
+          pipBtn.disabled = false;
+        }
+      });
+    }
+
     // Settings Modal (removed in production by checkVercelProduction, hence ?.)
     $('#settingsBtn')?.addEventListener('click', openSettings);
     $('#closeSettingsBtn')?.addEventListener('click', closeSettings);
