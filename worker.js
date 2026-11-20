@@ -107,42 +107,91 @@ async function handleStreamChunk(camOrB64, filename, request) {
   }
 
   const meta = STREAMS_META[streamKey];
-  if (!meta) {
-    return new Response(`Unknown stream: ${camOrB64}`, { status: 404 });
+  
+  // 1. If recognized as a known internal stream, proxy directly from Akamai
+  if (meta) {
+    const akamaiUrl = `https://absp-live.akamaized.net/dash/live/2099522/${streamKey}/${filename}`;
+
+    const upstreamHeaders = new Headers();
+    upstreamHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+    upstreamHeaders.set('Origin', 'https://www.iwanttfc.com');
+    upstreamHeaders.set('Referer', 'https://www.iwanttfc.com/');
+    if (request.headers.has('range')) {
+      upstreamHeaders.set('range', request.headers.get('range'));
+    }
+
+    try {
+      const upstream = await fetch(akamaiUrl, {
+        headers: upstreamHeaders,
+        cf: {
+          cacheEverything: true,
+          cacheTtl: 31536000
+        }
+      });
+
+      const resHeaders = new Headers(upstream.headers);
+      resHeaders.set('Access-Control-Allow-Origin', '*');
+      resHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+      resHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      resHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: resHeaders
+      });
+    } catch (err) {
+      return new Response(`Akamai chunk proxy error: ${err.message}`, {
+        status: 502,
+        headers: { 'Access-Control-Allow-Origin': '*' }
+      });
+    }
   }
 
-  const akamaiUrl = `https://absp-live.akamaized.net/dash/live/2099522/${streamKey}/${filename}`;
+  // 2. Otherwise, proxy tokenized upstream chunk from pbbcollab.com
+  const pbbTargets = [
+    `https://pbbcollab.com/api//stream/${camOrB64}/${filename}`,
+    `https://pbbcollab.com/api/stream/${camOrB64}/${filename}`
+  ];
 
-  const upstreamHeaders = new Headers();
-  upstreamHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-  upstreamHeaders.set('Origin', 'https://www.iwanttfc.com');
-  upstreamHeaders.set('Referer', 'https://www.iwanttfc.com/');
+  const pbbHeaders = new Headers();
+  pbbHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+  pbbHeaders.set('Origin', 'https://pbbcollab.com');
+  pbbHeaders.set('Referer', 'https://pbbcollab.com/live');
   if (request.headers.has('range')) {
-    upstreamHeaders.set('range', request.headers.get('range'));
+    pbbHeaders.set('range', request.headers.get('range'));
   }
 
-  try {
-    const upstream = await fetch(akamaiUrl, {
-      headers: upstreamHeaders,
-      cf: {
-        cacheEverything: true,
-        cacheTtl: 31536000
+  for (const targetUrl of pbbTargets) {
+    try {
+      const upstream = await fetch(targetUrl, {
+        headers: pbbHeaders,
+        cf: {
+          cacheEverything: true,
+          cacheTtl: 31536000
+        }
+      });
+
+      if (upstream.ok || upstream.status === 206) {
+        const resHeaders = new Headers(upstream.headers);
+        resHeaders.set('Access-Control-Allow-Origin', '*');
+        resHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+        resHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+        resHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
+
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: resHeaders
+        });
       }
-    });
-
-    const resHeaders = new Headers(upstream.headers);
-    resHeaders.set('Access-Control-Allow-Origin', '*');
-    resHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-    resHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
-    resHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers: resHeaders
-    });
-  } catch (err) {
-    return new Response(`Chunk proxy error: ${err.message}`, { status: 502 });
+    } catch (err) {
+      console.warn(`[chunk] Failed fetching from ${targetUrl}:`, err.message);
+    }
   }
+
+  return new Response(`Unknown stream or chunk not found: ${camOrB64}/${filename}`, {
+    status: 404,
+    headers: { 'Access-Control-Allow-Origin': '*' }
+  });
 }
 
 function generateMpd(streamKey, meta, origin) {
@@ -261,9 +310,9 @@ async function handleMpdRequest(streamParam, request, env) {
     if (upstream && upstream.ok) {
       let xml = await upstream.text();
       if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
-        // Rewrite third-party worker URLs (stream, akamai, time) to our own self-hosted worker endpoints
-        xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/(?:stream|akamai)\//g, `${origin}/api/stream/`);
-        xml = xml.replace(/https:\/\/[^"'\s<>]+\/api\/time/g, `${origin}/api/time`);
+        // Rewrite third-party or relative URLs (stream, akamai, time) to self-hosted worker endpoints (normalizing double slashes)
+        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/api\/+(?:stream|akamai)\/+/g, `${origin}/api/stream/`);
+        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/api\/+time/g, `${origin}/api/time`);
         manifestCache.set(cacheKey, { xml, time: now });
         return new Response(xml, {
           status: 200,
@@ -316,9 +365,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const pathname = url.pathname;
+    const cleanPath = pathname.replace(/\/+/g, '/');
 
     // 0. Time Sync Route: /api/time
-    if (pathname === '/api/time') {
+    if (cleanPath === '/api/time') {
       return new Response(new Date().toISOString(), {
         status: 200,
         headers: {
@@ -329,38 +379,38 @@ export default {
       });
     }
 
-    // 1. Self-Hosted Chunk Proxy Route: /api/stream/ or /api/akamai/
-    const chunkMatch = pathname.match(/^\/(?:api\/)?(?:stream|akamai)\/([^\/]+)\/([^\/]+)$/i);
+    // 1. Chunk Proxy Route: /api/stream/, /api//stream/, /stream/, /akamai/, etc.
+    const chunkMatch = cleanPath.match(/^\/(?:api\/)?(?:stream|akamai)\/([^\/]+)\/([^\/]+)$/i);
     if (chunkMatch) {
       return handleStreamChunk(chunkMatch[1], chunkMatch[2], request);
     }
 
     // 2. Exact Akamai Path Match: /dash/live/2099522/:stream/manifest.mpd
-    const akamaiMatch = pathname.match(/^\/dash\/live\/2099522\/([^\/]+)\/manifest\.mpd$/i);
+    const akamaiMatch = cleanPath.match(/^\/dash\/live\/2099522\/([^\/]+)\/manifest\.mpd$/i);
     if (akamaiMatch) {
       return handleMpdRequest(akamaiMatch[1], request, env);
     }
 
     // 3. Convenience Manifest Routes: /manifest/:stream.mpd or /manifest/:stream
-    const manifestMatch = pathname.match(/^\/manifest\/([^\/]+)$/i);
+    const manifestMatch = cleanPath.match(/^\/manifest\/([^\/]+)$/i);
     if (manifestMatch) {
       return handleMpdRequest(manifestMatch[1], request, env);
     }
 
     // 3b. Upstream matching route: /api/live/mpd/:stream.mpd or /api/live/mpd/:stream
-    const liveMpdMatch = pathname.match(/^\/api\/live\/mpd\/([^\/]+)$/i);
+    const liveMpdMatch = cleanPath.match(/^\/api\/live\/mpd\/([^\/]+)$/i);
     if (liveMpdMatch) {
       return handleMpdRequest(liveMpdMatch[1], request, env);
     }
 
     // 4. API Manifest Route: /api/manifest?id=... or ?stream=...
-    if (pathname === '/api/manifest' || pathname === '/api/manifest.mpd') {
+    if (cleanPath === '/api/manifest' || cleanPath === '/api/manifest.mpd') {
       const id = url.searchParams.get('stream') || url.searchParams.get('id') || 'all';
       return handleMpdRequest(id, request, env);
     }
 
     // 5. Secure Streams Configuration API
-    if (pathname === '/api/streams') {
+    if (cleanPath === '/api/streams') {
       return streams(request, env);
     }
 
