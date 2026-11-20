@@ -1,6 +1,6 @@
 /**
  * Kuya Cam · Default Client Configuration
- * Direct streaming sources from pbbcollab.com with ClearKey DRM.
+ * Clean MPEG-DASH manifest proxy from pbbcollab.com with ClearKey DRM.
  */
 
 const DEFAULT_CAMS = [
@@ -11,7 +11,7 @@ const DEFAULT_CAMS = [
     name: "ALL ACCESS",
     description: "Activity Area & Rooms",
     alias: "all",
-    url: "https://pbbcollab.com/api/live/mpd/all.mpd",
+    url: "/manifest/all.mpd",
     kid: "b75e0a8315d0499b834c00a3d5b91935",
     key: "39876c3c4f32a11dee56078febbb67dd"
   },
@@ -22,7 +22,7 @@ const DEFAULT_CAMS = [
     name: "DINING AREA",
     description: "Kitchen & Living Room",
     alias: "din",
-    url: "https://pbbcollab.com/api/live/mpd/din.mpd",
+    url: "/manifest/din.mpd",
     kid: "ea6588d030c94ca89925ac0c49974430",
     key: "3e6de4afee1eff8e14f9506b76ac9ee6"
   },
@@ -33,7 +33,7 @@ const DEFAULT_CAMS = [
     name: "EXTERNAL DEN",
     description: "Garden, Pool & Outdoor",
     alias: "ext",
-    url: "https://pbbcollab.com/api/live/mpd/ext.mpd",
+    url: "/manifest/ext.mpd",
     kid: "b750a40736a24e60b5a4f256208b92c5",
     key: "af07292597f692726dcac2bd297ddf8e"
   },
@@ -44,7 +44,7 @@ const DEFAULT_CAMS = [
     name: "MAIN LIVE",
     description: "24/7 House Broadcast",
     alias: "main",
-    url: "https://pbbcollab.com/api/live/mpd/main.mpd",
+    url: "/manifest/main.mpd",
     kid: "1044e7ece2d741bcafe80d8613da104f",
     key: "f5e17f169ff05ea40c5d3f065f523942"
   }

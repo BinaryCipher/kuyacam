@@ -219,9 +219,9 @@
   function resolveStreamUrl(rawUrl, index) {
     const aliases = ['all', 'din', 'ext', 'main'];
     const alias = aliases[index] || 'all';
-    let streamUrl = rawUrl || `https://pbbcollab.com/api/live/mpd/${alias}.mpd`;
-    if (streamUrl.startsWith('/api/manifest') || streamUrl.startsWith('/manifest/')) {
-      streamUrl = `https://pbbcollab.com/api/live/mpd/${alias}.mpd`;
+    let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
+    if (streamUrl.indexOf('pbbcollab.com/api/live/mpd') !== -1) {
+      streamUrl = `/manifest/${alias}.mpd`;
     }
     const srv = state.server || 's1';
     if (streamUrl.indexOf('srv=') === -1) {
