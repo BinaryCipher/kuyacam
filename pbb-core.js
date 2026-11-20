@@ -506,6 +506,7 @@
     this.video = o.video || null;
     this.quality = Number(o.quality) || 0;
     this.server = String(o.server || "s1").toLowerCase();
+    this.useConfiguredManifest = Boolean(o.useConfiguredManifest);
     if (!/^s[1-4]$/.test(this.server)) this.server = "s1";
     this.mediaSource = null;
     this.buffers = {};
@@ -624,7 +625,7 @@
 
     this.log("camera " + this.camera.id + " — " + this.camera.name + " (" + currentSrv.toUpperCase() + ")");
     var mpdUrlUsed = this.camera.mpdUrl;
-    if (mpdUrlUsed) {
+    if (!this.useConfiguredManifest && mpdUrlUsed) {
       if (mpdUrlUsed.indexOf("srv=") === -1) {
         mpdUrlUsed += (mpdUrlUsed.indexOf("?") === -1 ? "?" : "&") + "srv=" + currentSrv;
       } else {
@@ -635,6 +636,7 @@
     try {
       mpdRes = await this._fetch(mpdUrlUsed);
     } catch (e) {
+      if (this.useConfiguredManifest) throw e;
       var alias = this.camera.alias || (this.camera.id === 1 ? "all" : this.camera.id === 2 ? "din" : this.camera.id === 3 ? "ext" : "main");
       var fallback = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${currentSrv}`;
       this.log("primary source failed — trying fallback (" + currentSrv.toUpperCase() + ")");
@@ -723,7 +725,7 @@
     if (!this.running) return;
     var currentSrv = this.server || "s1";
     var refreshUrl = this.mpdUrlUsed || this.camera.mpdUrl;
-    if (refreshUrl) {
+    if (!this.useConfiguredManifest && refreshUrl) {
       if (refreshUrl.indexOf("srv=") === -1) {
         refreshUrl += (refreshUrl.indexOf("?") === -1 ? "?" : "&") + "srv=" + currentSrv;
       } else {

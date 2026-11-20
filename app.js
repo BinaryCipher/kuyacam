@@ -17,6 +17,8 @@
     server: 's1'    // Active stream server: 's1', 's2', 's3', 's4'
   };
 
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || location.protocol === 'file:';
+
   const store = {
     getState() {
       try { return JSON.parse(localStorage.getItem('kuyacam_state') || 'null'); } catch (e) { return null; }
@@ -26,15 +28,7 @@
     },
     getCams() {
       try {
-        const saved = JSON.parse(localStorage.getItem('kuyacam_cams') || 'null');
-        // Auto-migrate if stored version has old unswapped order or outdated key
-        if (saved && Array.isArray(saved) && saved.length === 4) {
-          if (saved[0].name === "MAIN LIVE" || saved[0].key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5" || !saved[0].key || !saved[0].url || saved[0].url.includes('/api/manifest')) {
-            localStorage.removeItem('kuyacam_cams');
-            return JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
-          }
-        }
-        return saved;
+        return JSON.parse(localStorage.getItem('kuyacam_cams') || 'null');
       } catch (e) {
         return null;
       }
@@ -181,10 +175,6 @@
 
   // Detect if hosted on Vercel / Production and permanently remove Settings
   function checkVercelProduction() {
-    const isLocal = window.location.hostname === 'localhost' ||
-                    window.location.hostname === '127.0.0.1' ||
-                    window.location.protocol === 'file:';
-
     // When hosted on Vercel or production: Settings is permanently disabled and removed
     if (!isLocal) {
       document.body.classList.add('is-prod');
@@ -205,7 +195,7 @@
     checkVercelProduction();
 
     // Try fetching secure stream config from API endpoint
-    await loadSecureStreams();
+    if (!isLocal) await loadSecureStreams();
 
     buildTiles();
     applyLayout();
@@ -220,7 +210,7 @@
     const aliases = ['all', 'din', 'ext', 'main'];
     const alias = aliases[index] || 'all';
     let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
-    if (streamUrl.indexOf('pbbcollab.com/api/live/mpd') !== -1) {
+    if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1) {
       streamUrl = `/manifest/${alias}.mpd`;
     }
     const srv = state.server || 's1';
@@ -346,6 +336,7 @@
         player = new PBBStream({
           video,
           cameras: pbbCams,
+          useConfiguredManifest: isLocal,
           server: state.server || 's1',
           quality: +new URLSearchParams(location.search).get('q') || (matchMedia('(pointer: coarse)').matches ? 360 : 0)
         });

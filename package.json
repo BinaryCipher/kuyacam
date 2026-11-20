@@ -1,0 +1,19 @@
+{
+  "name": "kuyacam",
+  "version": "2.0.0",
+  "description": "Kuya Cam · Multi-Cam Monitor powered by pbbcollab.live",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "pbb",
+    "kuyacam",
+    "cctv",
+    "dash",
+    "clearkey"
+  ],
+  "author": "BinaryCipher",
+  "license": "MIT"
+}
