@@ -1317,23 +1317,11 @@
       toggleCam4Btn.addEventListener('click', toggleCam4);
     }
 
-    // Server selection in header (S1, S2, S3, S4)
-    $('#serverGrp')?.addEventListener('click', e => {
-      const btn = e.target.closest('button');
-      if (!btn || !btn.dataset.server) return;
-      setServer(btn.dataset.server);
-    });
-
     // Audio Boost in header
     const globalBoostBtn = $('#globalBoostBtn');
     if (globalBoostBtn) {
       globalBoostBtn.addEventListener('click', cycleGlobalBoost);
     }
-
-    // Header Zoom buttons for Main camera
-    $('#zoomOutBtn').addEventListener('click', () => zoomBy(state.main, 0.8));
-    $('#zoomResetBtn').addEventListener('click', () => zoomReset(state.main));
-    $('#zoomInBtn').addEventListener('click', () => zoomBy(state.main, 1.25));
 
     // Fit contain / cover
     $('#fitBtn').addEventListener('click', () => {
@@ -1476,13 +1464,6 @@
     $('#closeSettingsBtn')?.addEventListener('click', closeSettings);
     $('#saveSettingsBtn')?.addEventListener('click', saveSettings);
     $('#resetSettingsBtn')?.addEventListener('click', resetSettings);
-
-    // Vercel Deployment Helpers
-    const copyJsonBtn = $('#copyVercelJsonBtn');
-    if (copyJsonBtn) copyJsonBtn.addEventListener('click', copyVercelJson);
-
-    const encryptBtn = $('#encryptVercelBtn');
-    if (encryptBtn) encryptBtn.addEventListener('click', encryptForVercel);
   }
 
   function gatherCurrentSettings() {
@@ -1496,46 +1477,6 @@
       }
     });
     return updated;
-  }
-
-  function copyVercelJson() {
-    const current = gatherCurrentSettings();
-    const jsonStr = JSON.stringify(current);
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(jsonStr).then(() => {
-        alert('Copied STREAMS_CONFIG JSON to clipboard!\n\nTo configure in Vercel:\n1. Open your Vercel Project -> Settings -> Environment Variables\n2. Key: STREAMS_CONFIG\n3. Value: (Paste clipboard content)\n4. Click Save and Redeploy.');
-      }).catch(() => {
-        prompt('Copy this JSON and set as STREAMS_CONFIG in Vercel:', jsonStr);
-      });
-    } else {
-      prompt('Copy this JSON and set as STREAMS_CONFIG in Vercel:', jsonStr);
-    }
-  }
-
-  function encryptForVercel() {
-    const current = gatherCurrentSettings();
-    const jsonStr = JSON.stringify(current);
-    const defaultSecret = 'KuyaPass_' + Math.random().toString(36).substring(2, 10);
-    const secret = prompt('Enter a Master Secret Passphrase for AES-256 encryption (or use this generated one):', defaultSecret);
-    if (!secret) return;
-
-    if (typeof CryptoJS === 'undefined' || !CryptoJS.AES) {
-      toast('CryptoJS loading, please retry...');
-      return;
-    }
-
-    const encrypted = CryptoJS.AES.encrypt(jsonStr, secret).toString();
-    const output = `STREAMS_ENCRYPTED=${encrypted}\nSTREAMS_SECRET=${secret}`;
-
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(output).then(() => {
-        alert(`Encrypted successfully and copied to clipboard!\n\nSet these 2 Environment Variables in Vercel:\n\nKey 1: STREAMS_ENCRYPTED\nValue 1: ${encrypted}\n\nKey 2: STREAMS_SECRET\nValue 2: ${secret}\n\nYour stream manifests, KIDs, and KEYs will remain 100% encrypted and safe from git repositories.`);
-      }).catch(() => {
-        prompt('Copy these 2 variables to Vercel:', output);
-      });
-    } else {
-      prompt('Copy these 2 variables to Vercel:', output);
-    }
   }
 
   // Settings Modal Controller
