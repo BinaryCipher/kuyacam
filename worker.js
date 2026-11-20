@@ -149,6 +149,7 @@ async function handleStreamChunk(camOrB64, filename, request) {
 
   // 2. Otherwise, proxy tokenized upstream chunk from pbbcollab.com
   const pbbTargets = [
+    `https://pbbcollab.com/stream/${camOrB64}/${filename}`,
     `https://pbbcollab.com/api//stream/${camOrB64}/${filename}`,
     `https://pbbcollab.com/api/stream/${camOrB64}/${filename}`
   ];
@@ -310,9 +311,9 @@ async function handleMpdRequest(streamParam, request, env) {
     if (upstream && upstream.ok) {
       let xml = await upstream.text();
       if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
-        // Rewrite third-party or relative URLs (stream, akamai, time) to self-hosted worker endpoints (normalizing double slashes)
-        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/api\/+(?:stream|akamai)\/+/g, `${origin}/api/stream/`);
-        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/api\/+time/g, `${origin}/api/time`);
+        // Rewrite chunk URLs (whether /stream/, /api/stream/, or absolute URLs) to point to our self-hosted worker endpoint
+        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/(?:api\/+)?(?:stream|akamai)\/+/g, `${origin}/stream/`);
+        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/(?:api\/+)?time/g, `${origin}/api/time`);
         manifestCache.set(cacheKey, { xml, time: now });
         return new Response(xml, {
           status: 200,
@@ -379,8 +380,8 @@ export default {
       });
     }
 
-    // 1. Chunk Proxy Route: /api/stream/, /api//stream/, /stream/, /akamai/, etc.
-    const chunkMatch = cleanPath.match(/^\/(?:api\/)?(?:stream|akamai)\/([^\/]+)\/([^\/]+)$/i);
+    // 1. Chunk Proxy Route: /stream/, /api/stream/, /api//stream/, /manifest/stream/, /akamai/, etc.
+    const chunkMatch = cleanPath.match(/^(?:\/manifest|\/api)?\/(?:stream|akamai)\/([^\/]+)\/([^\/]+)$/i);
     if (chunkMatch) {
       return handleStreamChunk(chunkMatch[1], chunkMatch[2], request);
     }

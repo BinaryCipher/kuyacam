@@ -379,7 +379,16 @@
 
   function resolveMedia(media, base) {
     if (!media) return "";
-    return isAbsoluteUrl(media) ? media : base + media;
+    if (isAbsoluteUrl(media)) return media;
+    if (media.charAt(0) === "/") {
+      try {
+        var baseObj = new URL(base, global.location ? global.location.href : "https://localhost");
+        return baseObj.origin + media;
+      } catch (e) {
+        return media;
+      }
+    }
+    return base + media;
   }
 
   // The signed MPD gives absolute media URLs (with an hdntl token) but a bare
@@ -388,7 +397,15 @@
   function resolveInit(init, media, base) {
     if (!init) return "";
     if (isAbsoluteUrl(init)) return init;
-    if (!isAbsoluteUrl(media)) return base + init;
+    if (init.charAt(0) === "/") {
+      try {
+        var baseObj = new URL(base, global.location ? global.location.href : "https://localhost");
+        return baseObj.origin + init;
+      } catch (e) {
+        return init;
+      }
+    }
+    if (!isAbsoluteUrl(media)) return resolveMedia(init, base);
     var query = "";
     var qi = init.indexOf("?");
     if (qi >= 0) query = init.slice(qi);
