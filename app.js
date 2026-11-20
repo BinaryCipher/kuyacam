@@ -318,6 +318,23 @@
             delete request.headers.origin;
           }
         });
+        player.addEventListener('error', (event) => {
+          const err = event.detail || {};
+          console.error(`[SHAKA ERROR CAM ${index + 1}]:`, err);
+          const statsEl = $(`#stats-${index}`);
+          if (statsEl) statsEl.textContent = `ERR ${err.code}`;
+          const loadingEl = $(`#loading-${index}`);
+          if (loadingEl) {
+            loadingEl.classList.remove('hidden');
+            loadingEl.innerHTML = `<b style="color:#ff4444">SHAKA ${err.code}</b><span style="font-size:10px;margin-top:4px;">${err.message || JSON.stringify(err.data || '')}</span>`;
+          }
+        });
+        video.addEventListener('error', () => {
+          const vErr = video.error || {};
+          console.error(`[VIDEO ERROR CAM ${index + 1}]:`, vErr);
+          const statsEl = $(`#stats-${index}`);
+          if (statsEl) statsEl.textContent = `V-ERR ${vErr.code}`;
+        });
         player.attach(video);
       } else if (window.PBBStream) {
         const aliases = ['all', 'din', 'ext', 'main'];

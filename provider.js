@@ -6,6 +6,7 @@
  * - HTTP Keep-Alive Connection Pooling (sub-30ms segment delivery)
  * - Zero-copy stream piping to HTTP sockets
  * - Multi-quality representation tuning (1080p, 720p, 480p, 360p)
+ * - Cam 4 Init Sanitization: strips rogue text tracks & PlayReady PSSH
  * - Automatic Akamai Edge token discovery and rotation
  * - In-memory initialization segment caching
  * - Auto-recovery on stream stalls
@@ -85,7 +86,7 @@ class StreamProvider {
   }
 
   /**
-   * Phase 3: Manifest Engine with Dynamic Quality Selection & Sanitized CORS
+   * Phase 3: Manifest Engine with Dynamic Quality Selection & Sanitized ClearKey DRM
    */
   async getManifest(rawAlias, srv = 's1', maxQuality = null) {
     const alias = this.normalizeAlias(rawAlias);
@@ -120,14 +121,22 @@ class StreamProvider {
   rewriteManifest(xml, alias, maxQuality) {
     // Point all media and initialization URLs to our local chunk proxy: /stream/:alias/:filename
     let out = xml.replace(/media="(?:\/stream\/[^/]+\/)?([^"?]+)(?:\?[^"]*)?"/g, `media="/stream/${alias}/$1"`);
-    out = out.replace(/initialization="(?:\/stream\/[^/]+\/)?([^"?]+)(?:\?[^"]*)?"/g, `initialization="/stream/${alias}/$1"`);
+    out = out.replace(/initialization="(?:\/stream\/[^/]+\/)?([^"?]+)(?:\?[^"]*)?"/g, `initialization="/stream/${alias}/$1?v=clr2"`);
 
     // Remove any external BaseURL that could divert the browser
     out = out.replace(/<BaseURL>[^<]+<\/BaseURL>/gi, '');
 
+    // For Cam 4: Strip PlayReady tags so Shaka Player strictly uses W3C ClearKey
+    out = out.replace(/<ContentProtection[^>]+schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"[^>]*>[\s\S]*?<\/ContentProtection>/gi, '');
+    out = out.replace(/<ContentProtection xmlns:mspr="urn:microsoft:playready"[^>]*>[\s\S]*?<\/ContentProtection>/gi, '');
+
+    // For Cam 4: Strip phantom 480p representation which does not exist on Akamai (returns 404)
+    if (alias === 'main') {
+      out = out.replace(/<Representation[^>]+(?:height="480"|id="3")[^>]*>[\s\S]*?<\/Representation>/gi, '');
+    }
+
     // Optional quality cap (e.g. max 720p if requested by user)
     if (maxQuality && (maxQuality === 720 || maxQuality === '720')) {
-      // Remove 1080p representation to cap bandwidth at 720p
       out = out.replace(/<Representation[^>]+height="1080"[^>]*>[\s\S]*?<\/Representation>/gi, '');
     }
 
@@ -151,7 +160,7 @@ class StreamProvider {
         headers: {
           'Content-Type': cached.contentType,
           'Content-Length': cached.length,
-          'Cache-Control': 'public, max-age=31536000, immutable'
+          'Cache-Control': 'no-cache, no-store, must-revalidate'
         },
         buffer: cached.buffer
       };
@@ -177,7 +186,7 @@ class StreamProvider {
       const req = https.get(akamaiUrl, { agent: this.agent, headers }, (res) => {
         // Handle token expiration: retry once with fresh manifest
         if (res.statusCode === 403) {
-          res.resume(); // consume and drop
+          res.resume();
           this.getManifest(alias, 's1').then(() => {
             const retryQuery = this.tokenStore[alias]?.token ? `?${this.tokenStore[alias].token}` : '';
             const retryReq = https.get(`${chan.baseUrl}${filename}${retryQuery}`, { agent: this.agent, headers }, (retryRes) => {
@@ -207,7 +216,7 @@ class StreamProvider {
   handleAkamaiStream(res, alias, filename, isInit, cacheKey, resolve, reject) {
     const resHeaders = {
       'Content-Type': res.headers['content-type'] || 'video/mp4',
-      'Cache-Control': isInit ? 'public, max-age=31536000, immutable' : 'no-cache, no-store'
+      'Cache-Control': 'no-cache, no-store, must-revalidate'
     };
     if (res.headers['content-length']) resHeaders['Content-Length'] = res.headers['content-length'];
     if (res.headers['content-range']) resHeaders['Content-Range'] = res.headers['content-range'];
@@ -217,17 +226,138 @@ class StreamProvider {
       const chunks = [];
       res.on('data', c => chunks.push(c));
       res.on('end', () => {
-        const buf = Buffer.concat(chunks);
+        let buf = Buffer.concat(chunks);
+        // Sanitize Cam 4 inits: remove rogue text tracks and PlayReady PSSH
+        if (alias === 'main') {
+          buf = this.sanitizeInit(buf);
+        }
         this.initCache.set(cacheKey, {
           buffer: buf,
           contentType: resHeaders['Content-Type'],
           length: buf.length
         });
+        resHeaders['Content-Length'] = buf.length;
+        resolve({ status: res.statusCode, headers: resHeaders, buffer: buf });
+      });
+      res.on('error', reject);
+    } else if (alias === 'main') {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        let buf = Buffer.concat(chunks);
+        buf = this.neutralizeSegmentPssh(buf);
+        resHeaders['Content-Length'] = buf.length;
         resolve({ status: res.statusCode, headers: resHeaders, buffer: buf });
       });
       res.on('error', reject);
     } else {
       resolve({ status: res.statusCode, headers: resHeaders, stream: res });
+    }
+  }
+
+  /**
+   * Cam 4 Media Segment Neutralization:
+   * Replaces oversized PlayReady PSSH boxes (>100 bytes) inside moof with standard dummy 'free' boxes.
+   * Keeps the valid 63-byte W3C Common Encryption (cenc) PSSH intact.
+   * Zero byte realignment needed: prevents Shaka Player BUFFER_READ_OUT_OF_BOUNDS (error 3000).
+   */
+  neutralizeSegmentPssh(buf) {
+    if (!buf || buf.length < 16) return buf;
+    try {
+      let offset = 0;
+      while (offset + 8 <= buf.length) {
+        const size = buf.readUInt32BE(offset);
+        if (size < 8 || offset + size > buf.length) break;
+        const type = buf.toString('latin1', offset + 4, offset + 8);
+        if (type === 'pssh' && size > 100) {
+          buf.write('free', offset + 4, 'latin1');
+        } else if (type === 'moof') {
+          let p = offset + 8;
+          const moofEnd = offset + size;
+          while (p + 8 <= moofEnd) {
+            const bsz = buf.readUInt32BE(p);
+            if (bsz < 8 || p + bsz > moofEnd) break;
+            const btp = buf.toString('latin1', p + 4, p + 8);
+            if (btp === 'pssh' && bsz > 100) {
+              buf.write('free', p + 4, 'latin1');
+            }
+            p += bsz;
+          }
+        }
+        offset += size;
+      }
+    } catch (e) {
+      console.warn('[provider] neutralizeSegmentPssh error:', e.message);
+    }
+    return buf;
+  }
+
+  sanitizeInit(buf) {
+    if (!buf || buf.length < 32) return buf;
+    try {
+      let offset = 0;
+      const boxes = [];
+      while (offset < buf.length) {
+        if (offset + 8 > buf.length) break;
+        const size = buf.readUInt32BE(offset);
+        const type = buf.toString('latin1', offset + 4, offset + 8);
+        boxes.push({ type, offset, size, data: buf.slice(offset, offset + size) });
+        offset += size;
+      }
+
+      const ftyp = boxes.find(b => b.type === 'ftyp');
+      const moovBox = boxes.find(b => b.type === 'moov');
+      if (!ftyp || !moovBox) return buf;
+
+      const moovBuf = moovBox.data;
+      let p = 8;
+      const cleanSubBoxes = [];
+      while (p < moovBuf.length) {
+        if (p + 8 > moovBuf.length) break;
+        const s = moovBuf.readUInt32BE(p);
+        const t = moovBuf.toString('latin1', p + 4, p + 8);
+        const boxData = moovBuf.slice(p, p + s);
+
+        if (t === 'mvhd' || t === 'iods') {
+          cleanSubBoxes.push(boxData);
+        } else if (t === 'pssh') {
+          if (s < 100) cleanSubBoxes.push(boxData); // keep cenc/widevine pssh, drop oversized PlayReady
+        } else if (t === 'trak') {
+          const hdlrIdx = boxData.indexOf(Buffer.from('hdlr'));
+          if (hdlrIdx !== -1) {
+            const subtype = boxData.toString('latin1', hdlrIdx + 12, hdlrIdx + 16);
+            if (subtype === 'soun' || subtype === 'vide') {
+              cleanSubBoxes.push(boxData); // Keep only sound or video tracks, drop rogue 'text' track
+            }
+          } else {
+            cleanSubBoxes.push(boxData);
+          }
+        } else if (t === 'mvex') {
+          // Keep only the first trex box
+          if (s > 40) {
+            const cleanMvex = Buffer.concat([
+              Buffer.alloc(4),
+              Buffer.from('mvex', 'latin1'),
+              boxData.slice(8, 40)
+            ]);
+            cleanMvex.writeUInt32BE(cleanMvex.length, 0);
+            cleanSubBoxes.push(cleanMvex);
+          } else {
+            cleanSubBoxes.push(boxData);
+          }
+        }
+        p += s;
+      }
+
+      const newMoovContent = Buffer.concat(cleanSubBoxes);
+      const newMoovHeader = Buffer.alloc(8);
+      newMoovHeader.writeUInt32BE(newMoovContent.length + 8, 0);
+      newMoovHeader.write('moov', 4, 'latin1');
+
+      return Buffer.concat([ftyp.data, newMoovHeader, newMoovContent]);
+    } catch (e) {
+      console.warn(`[provider] sanitizeInit error:`, e.message);
+      return buf;
     }
   }
 

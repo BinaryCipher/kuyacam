@@ -126,8 +126,9 @@ async function handleChunk(req, res, parsedUrl) {
   } catch (err) {
     console.error(`[chunk] Error relaying ${alias}/${filename}:`, err.message);
     if (!res.headersSent) {
-      res.writeHead(502);
-      res.end('Chunk relay error');
+      const is404 = err.message && err.message.includes('404');
+      res.writeHead(is404 ? 404 : 502, { 'Content-Type': 'text/plain' });
+      res.end();
     }
   }
 }
