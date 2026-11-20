@@ -12,7 +12,7 @@
 
 const crypto = require('crypto');
 
-// Default fallback streams (safe public test streams) if no Vercel env vars are set yet
+// Default fallback streams from pbbcollab.com with ClearKey DRM
 const DEMO_FALLBACK = [
   {
     id: "cam-1",
@@ -20,9 +20,9 @@ const DEMO_FALLBACK = [
     number: "01",
     name: "ALL ACCESS",
     description: "Activity Area & Rooms",
-    url: "https://storage.googleapis.com/shaka-demo-assets/heliocentrism/heliocentrism.mpd",
-    kid: "",
-    key: ""
+    url: "https://pbbcollab.com/api/live/mpd/all.mpd",
+    kid: "b75e0a8315d0499b834c00a3d5b91935",
+    key: "39876c3c4f32a11dee56078febbb67dd"
   },
   {
     id: "cam-2",
@@ -30,9 +30,9 @@ const DEMO_FALLBACK = [
     number: "02",
     name: "DINING AREA",
     description: "Kitchen & Living Room",
-    url: "https://storage.googleapis.com/shaka-demo-assets/tears-of-steel/dash.mpd",
-    kid: "",
-    key: ""
+    url: "https://pbbcollab.com/api/live/mpd/din.mpd",
+    kid: "ea6588d030c94ca89925ac0c49974430",
+    key: "3e6de4afee1eff8e14f9506b76ac9ee6"
   },
   {
     id: "cam-3",
@@ -40,9 +40,9 @@ const DEMO_FALLBACK = [
     number: "03",
     name: "EXTERNAL DEN",
     description: "Garden, Pool & Outdoor",
-    url: "https://storage.googleapis.com/shaka-demo-assets/sintel/dash.mpd",
-    kid: "",
-    key: ""
+    url: "https://pbbcollab.com/api/live/mpd/ext.mpd",
+    kid: "b750a40736a24e60b5a4f256208b92c5",
+    key: "af07292597f692726dcac2bd297ddf8e"
   },
   {
     id: "cam-4",
@@ -50,9 +50,9 @@ const DEMO_FALLBACK = [
     number: "04",
     name: "MAIN LIVE",
     description: "24/7 House Broadcast",
-    url: "https://storage.googleapis.com/shaka-demo-assets/angel-one-clearkey/dash.mpd",
-    kid: "4d670633e75d461186e8244c1d341736",
-    key: "a3c1b9934293e1f52c2843813c352229"
+    url: "https://pbbcollab.com/api/live/mpd/main.mpd",
+    kid: "1044e7ece2d741bcafe80d8613da104f",
+    key: "f5e17f169ff05ea40c5d3f065f523942"
   }
 ];
 

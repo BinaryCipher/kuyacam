@@ -147,51 +147,15 @@ async function handleStreamChunk(camOrB64, filename, request) {
     }
   }
 
-  // 2. Otherwise, proxy tokenized upstream chunk from pbbcollab.com
-  const pbbTargets = [
-    `https://pbbcollab.com/stream/${camOrB64}/${filename}`,
-    `https://pbbcollab.com/api//stream/${camOrB64}/${filename}`,
-    `https://pbbcollab.com/api/stream/${camOrB64}/${filename}`
-  ];
-
-  const pbbHeaders = new Headers();
-  pbbHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-  pbbHeaders.set('Origin', 'https://pbbcollab.com');
-  pbbHeaders.set('Referer', 'https://pbbcollab.com/live');
-  if (request.headers.has('range')) {
-    pbbHeaders.set('range', request.headers.get('range'));
-  }
-
-  for (const targetUrl of pbbTargets) {
-    try {
-      const upstream = await fetch(targetUrl, {
-        headers: pbbHeaders,
-        cf: {
-          cacheEverything: true,
-          cacheTtl: 31536000
-        }
-      });
-
-      if (upstream.ok || upstream.status === 206) {
-        const resHeaders = new Headers(upstream.headers);
-        resHeaders.set('Access-Control-Allow-Origin', '*');
-        resHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-        resHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
-        resHeaders.set('Cache-Control', 'public, max-age=31536000, immutable');
-
-        return new Response(upstream.body, {
-          status: upstream.status,
-          headers: resHeaders
-        });
-      }
-    } catch (err) {
-      console.warn(`[chunk] Failed fetching from ${targetUrl}:`, err.message);
+  // 2. Otherwise, redirect directly to pbbcollab.com to eliminate Worker bandwidth & request quota exhaustion
+  return new Response(null, {
+    status: 302,
+    headers: {
+      'Location': `https://pbbcollab.com/stream/${camOrB64}/${filename}`,
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+      'Access-Control-Expose-Headers': 'Location'
     }
-  }
-
-  return new Response(`Unknown stream or chunk not found: ${camOrB64}/${filename}`, {
-    status: 404,
-    headers: { 'Access-Control-Allow-Origin': '*' }
   });
 }
 
@@ -311,8 +275,8 @@ async function handleMpdRequest(streamParam, request, env) {
     if (upstream && upstream.ok) {
       let xml = await upstream.text();
       if (xml.includes('<MPD') && xml.includes('SegmentTemplate')) {
-        // Rewrite chunk URLs (whether /stream/, /api/stream/, or absolute URLs) to point to our self-hosted worker endpoint
-        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/(?:api\/+)?(?:stream|akamai)\/+/g, `${origin}/stream/`);
+        // Rewrite chunk URLs to point directly to pbbcollab.com so viewers never hit Worker quota
+        xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/(?:api\/+)?(?:stream|akamai)\/+/g, 'https://pbbcollab.com/stream/');
         xml = xml.replace(/(?:https:\/\/[^"'\s<>]+)?\/(?:api\/+)?time/g, `${origin}/api/time`);
         manifestCache.set(cacheKey, { xml, time: now });
         return new Response(xml, {

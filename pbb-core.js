@@ -26,7 +26,7 @@
       id: 1,
       name: "All Access Live",
       alias: "all",
-      mpdUrl: "/manifest/cam-1.mpd",
+      mpdUrl: "https://pbbcollab.com/api/live/mpd/all.mpd",
       keyId: "b75e0a8315d0499b834c00a3d5b91935",
       key: "39876c3c4f32a11dee56078febbb67dd"
     },
@@ -34,7 +34,7 @@
       id: 2,
       name: "Dining Area",
       alias: "din",
-      mpdUrl: "/manifest/cam-2.mpd",
+      mpdUrl: "https://pbbcollab.com/api/live/mpd/din.mpd",
       keyId: "ea6588d030c94ca89925ac0c49974430",
       key: "3e6de4afee1eff8e14f9506b76ac9ee6"
     },
@@ -42,7 +42,7 @@
       id: 3,
       name: "External Den",
       alias: "ext",
-      mpdUrl: "/manifest/cam-3.mpd",
+      mpdUrl: "https://pbbcollab.com/api/live/mpd/ext.mpd",
       keyId: "b750a40736a24e60b5a4f256208b92c5",
       key: "af07292597f692726dcac2bd297ddf8e"
     },
@@ -50,7 +50,7 @@
       id: 4,
       name: "Living Area",
       alias: "main",
-      mpdUrl: "/manifest/cam-4.mpd",
+      mpdUrl: "https://pbbcollab.com/api/live/mpd/main.mpd",
       keyId: "1044e7ece2d741bcafe80d8613da104f",
       key: "f5e17f169ff05ea40c5d3f065f523942"
     }

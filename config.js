@@ -1,7 +1,6 @@
 /**
  * Kuya Cam · Default Client Configuration
- * SENSITIVE NOTE: Production stream sources, manifests, KIDs, and KEYs are NOT stored in code!
- * They are securely fetched from the Vercel Serverless API (/api/streams) backed by Vercel Environment Variables.
+ * Direct streaming sources from pbbcollab.com with ClearKey DRM.
  */
 
 const DEFAULT_CAMS = [
@@ -11,9 +10,10 @@ const DEFAULT_CAMS = [
     number: "01",
     name: "ALL ACCESS",
     description: "Activity Area & Rooms",
-    url: "",
-    kid: "",
-    key: ""
+    alias: "all",
+    url: "https://pbbcollab.com/api/live/mpd/all.mpd",
+    kid: "b75e0a8315d0499b834c00a3d5b91935",
+    key: "39876c3c4f32a11dee56078febbb67dd"
   },
   {
     id: "cam-2",
@@ -21,9 +21,10 @@ const DEFAULT_CAMS = [
     number: "02",
     name: "DINING AREA",
     description: "Kitchen & Living Room",
-    url: "",
-    kid: "",
-    key: ""
+    alias: "din",
+    url: "https://pbbcollab.com/api/live/mpd/din.mpd",
+    kid: "ea6588d030c94ca89925ac0c49974430",
+    key: "3e6de4afee1eff8e14f9506b76ac9ee6"
   },
   {
     id: "cam-3",
@@ -31,9 +32,10 @@ const DEFAULT_CAMS = [
     number: "03",
     name: "EXTERNAL DEN",
     description: "Garden, Pool & Outdoor",
-    url: "",
-    kid: "",
-    key: ""
+    alias: "ext",
+    url: "https://pbbcollab.com/api/live/mpd/ext.mpd",
+    kid: "b750a40736a24e60b5a4f256208b92c5",
+    key: "af07292597f692726dcac2bd297ddf8e"
   },
   {
     id: "cam-4",
@@ -41,9 +43,10 @@ const DEFAULT_CAMS = [
     number: "04",
     name: "MAIN LIVE",
     description: "24/7 House Broadcast",
-    url: "",
-    kid: "",
-    key: ""
+    alias: "main",
+    url: "https://pbbcollab.com/api/live/mpd/main.mpd",
+    kid: "1044e7ece2d741bcafe80d8613da104f",
+    key: "f5e17f169ff05ea40c5d3f065f523942"
   }
 ];
 

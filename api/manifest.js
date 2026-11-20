@@ -56,8 +56,16 @@ module.exports = async (req, res) => {
       'Origin': 'https://pbbcollab.com'
     }
   }, (upstream) => {
-    res.status(upstream.statusCode);
-    upstream.pipe(res);
+    let data = '';
+    upstream.setEncoding('utf8');
+    upstream.on('data', chunk => { data += chunk; });
+    upstream.on('end', () => {
+      res.status(upstream.statusCode);
+      if (data.includes('<MPD')) {
+        data = data.replace(/(?:https:\/\/[^"'\s<>]+)?\/(?:api\/+)?(?:stream|akamai)\/+/g, 'https://pbbcollab.com/stream/');
+      }
+      res.send ? res.send(data) : res.end(data);
+    });
   }).on('error', (err) => {
     res.status(502).json({ error: 'Manifest proxy error', message: err.message });
   });

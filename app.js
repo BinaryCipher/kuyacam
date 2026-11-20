@@ -28,9 +28,11 @@
       try {
         const saved = JSON.parse(localStorage.getItem('kuyacam_cams') || 'null');
         // Auto-migrate if stored version has old unswapped order or outdated key
-        if (saved && Array.isArray(saved) && saved.length === 4 && (saved[0].name === "MAIN LIVE" || saved[0].key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5")) {
-          localStorage.removeItem('kuyacam_cams');
-          return JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+        if (saved && Array.isArray(saved) && saved.length === 4) {
+          if (saved[0].name === "MAIN LIVE" || saved[0].key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5" || !saved[0].key || !saved[0].url || saved[0].url.includes('/api/manifest')) {
+            localStorage.removeItem('kuyacam_cams');
+            return JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+          }
         }
         return saved;
       } catch (e) {
@@ -124,6 +126,12 @@
       console.error('[auth] /api/streams request failed:', e);
       if (passkey) alert('Could not reach /api/streams: ' + e.message);
     }
+    // Graceful Fallback: If /api/streams returned 429 (rate-limited) or failed, fall back to DEFAULT_CAMS
+    if ((!cams || !cams.length || !cams[0].key) && window.DEFAULT_CAMS) {
+      cams = JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+      hideAuthModal();
+      return true;
+    }
     return false;
   }
 
@@ -211,7 +219,10 @@
   function resolveStreamUrl(rawUrl, index) {
     const aliases = ['all', 'din', 'ext', 'main'];
     const alias = aliases[index] || 'all';
-    let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
+    let streamUrl = rawUrl || `https://pbbcollab.com/api/live/mpd/${alias}.mpd`;
+    if (streamUrl.startsWith('/api/manifest') || streamUrl.startsWith('/manifest/')) {
+      streamUrl = `https://pbbcollab.com/api/live/mpd/${alias}.mpd`;
+    }
     const srv = state.server || 's1';
     if (streamUrl.indexOf('srv=') === -1) {
       streamUrl += (streamUrl.indexOf('?') === -1 ? '?' : '&') + `srv=${srv}`;
@@ -307,31 +318,37 @@
       const video = tile.querySelector('video');
       let player = null;
 
-      if (window.PBBStream) {
+      if (window.shaka && shaka.Player.isBrowserSupported()) {
+        player = new shaka.Player();
+        player.getNetworkingEngine().registerRequestFilter((type, request) => {
+          if (request.headers) {
+            delete request.headers.Referer;
+            delete request.headers.referer;
+            delete request.headers.Origin;
+            delete request.headers.origin;
+          }
+        });
+        player.attach(video);
+      } else if (window.PBBStream) {
         const aliases = ['all', 'din', 'ext', 'main'];
         const pbbCams = cams.map((c, i) => {
           const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
-          const isOldKey = c.key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5";
           const alias = aliases[i] || 'all';
           return {
             id: i + 1,
             alias: alias,
             name: c.name,
             mpdUrl: resolveStreamUrl(c.url, i),
-            keyId: (isOldKey || !c.kid) && defCam ? defCam.keyId : c.kid,
-            key: (isOldKey || !c.key) && defCam ? defCam.key : c.key
+            keyId: c.kid || (defCam ? defCam.keyId : ''),
+            key: c.key || (defCam ? defCam.key : '')
           };
         });
         player = new PBBStream({
           video,
           cameras: pbbCams,
           server: state.server || 's1',
-          // touch devices decode 4 streams at once: ask for a lighter rendition (?q=720 overrides; no match falls back to the first)
           quality: +new URLSearchParams(location.search).get('q') || (matchMedia('(pointer: coarse)').matches ? 360 : 0)
         });
-      } else if (window.shaka && shaka.Player.isBrowserSupported()) {
-        player = new shaka.Player();
-        player.attach(video);
       }
 
       players[index] = {
@@ -779,22 +796,53 @@
         if (loadingEl) loadingEl.classList.add('hidden');
       } else if (p.player && p.player.load) {
         // ClearKey DRM configuration for Shaka
-        const drmConfig = {};
+        const allClearKeys = {
+          "b75e0a8315d0499b834c00a3d5b91935": "39876c3c4f32a11dee56078febbb67dd",
+          "b75e0a83-15d0-499b-834c-00a3d5b91935": "39876c3c4f32a11dee56078febbb67dd",
+          "ea6588d030c94ca89925ac0c49974430": "3e6de4afee1eff8e14f9506b76ac9ee6",
+          "ea6588d0-30c9-4ca8-9925-ac0c49974430": "3e6de4afee1eff8e14f9506b76ac9ee6",
+          "b750a40736a24e60b5a4f256208b92c5": "af07292597f692726dcac2bd297ddf8e",
+          "b750a407-36a2-4e60-b5a4-f256208b92c5": "af07292597f692726dcac2bd297ddf8e",
+          "1044e7ece2d741bcafe80d8613da104f": "f5e17f169ff05ea40c5d3f065f523942",
+          "1044e7ec-e2d7-41bc-afe8-0d8613da104f": "f5e17f169ff05ea40c5d3f065f523942"
+        };
         if (cam.kid && cam.key) {
           const cleanKid = cam.kid.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
           const cleanKey = cam.key.trim().replace(/[^a-fA-F0-9]/g, '').toLowerCase();
           if (cleanKid && cleanKey) {
-            drmConfig.clearKeys = { [cleanKid]: cleanKey };
+            allClearKeys[cleanKid] = cleanKey;
+            allClearKeys[cleanKid.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5")] = cleanKey;
           }
         }
 
         p.player.configure({
-          drm: drmConfig,
+          drm: {
+            preferredKeySystems: ["org.w3.clearkey"],
+            clearKeys: allClearKeys,
+            retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
+          },
           streaming: {
-            bufferingGoal: 8,
-            rebufferingGoal: 2,
-            bufferBehind: 20,
-            lowLatencyMode: true
+            bufferingGoal: 4,
+            rebufferingGoal: 1,
+            bufferBehind: 8,
+            stallEnabled: false,
+            safeSeekOffset: 2,
+            inaccurateManifestTolerance: 0.5,
+            retryParameters: { maxAttempts: 5, baseDelay: 400, backoffFactor: 1.5, timeout: 10000 }
+          },
+          manifest: {
+            defaultPresentationDelay: 10,
+            dash: {
+              autoCorrectDrift: true,
+              ignoreMinBufferTime: true
+            },
+            retryParameters: { maxAttempts: 5, baseDelay: 400 }
+          },
+          abr: {
+            enabled: true,
+            defaultBandwidthEstimate: 4000000,
+            useNetworkInformation: false,
+            restrictions: { maxHeight: 720 }
           }
         });
 
