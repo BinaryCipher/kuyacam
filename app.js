@@ -1411,22 +1411,47 @@
         }
       }
 
-      const mimeCandidates = [
-        'video/webm;codecs=vp9,opus',
-        'video/webm;codecs=vp8,opus',
-        'video/webm',
-        'video/mp4;codecs=avc1,mp4a.40.2',
-        'video/mp4'
+      // Prioritize standard MP4 (H.264) first for native Windows/Mac playback, then Matroska MKV
+      const candidates = [
+        { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
+        { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
+        { mime: 'video/mp4;codecs=h264,aac', ext: 'mp4' },
+        { mime: 'video/mp4;codecs=h264', ext: 'mp4' },
+        { mime: 'video/mp4', ext: 'mp4' },
+        { mime: 'video/x-matroska;codecs=avc1,opus', ext: 'mkv' },
+        { mime: 'video/x-matroska;codecs=h264', ext: 'mkv' },
+        { mime: 'video/x-matroska', ext: 'mkv' },
+        { mime: 'video/webm;codecs=h264', ext: 'mkv' },
+        { mime: 'video/webm;codecs=vp9,opus', ext: 'mkv' },
+        { mime: 'video/webm;codecs=vp8,opus', ext: 'mkv' },
+        { mime: 'video/webm', ext: 'mkv' }
       ];
-      const mime = mimeCandidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
-      const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+
+      let chosen = null;
+      for (const c of candidates) {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(c.mime)) {
+          try {
+            const testRec = new MediaRecorder(stream, { mimeType: c.mime });
+            chosen = c;
+            break;
+          } catch (e) {
+            console.warn(`[recorder] Codec ${c.mime} reported supported but instantiation failed:`, e);
+          }
+        }
+      }
+      if (!chosen) {
+        chosen = { mime: '', ext: 'mp4' };
+      }
+
       const t0 = Date.now(), pad = n => String(n).padStart(2, '0');
+      const now = new Date(t0);
+      const timeStamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
       let part = 0, stopping = false, segTimer;
       // A fresh MediaRecorder per 10-min part so every file plays on its own; recording continues until the user stops
       const startPart = () => {
         try {
           const chunks = [], n = ++part;
-          const options = mime ? { mimeType: mime } : undefined;
+          const options = chosen.mime ? { mimeType: chosen.mime } : undefined;
           const r = rec = new MediaRecorder(stream, options);
           r.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
           r.onstop = () => {
@@ -1434,10 +1459,10 @@
               console.warn('[recorder] No chunks captured in recording part');
               return;
             }
-            const blob = new Blob(chunks, { type: mime || 'video/webm' });
+            const blob = new Blob(chunks, { type: chosen.mime || (chosen.ext === 'mp4' ? 'video/mp4' : 'video/x-matroska') });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `kuyacam-${new Date(t0).toISOString().replace(/[:.]/g, '-')}-part${pad(n)}.${ext}`;
+            a.download = `kuyacam-${timeStamp}-part${pad(n)}.${chosen.ext}`;
             a.click();
             setTimeout(() => URL.revokeObjectURL(a.href), 10000);
             if (stopping) return;
@@ -1462,7 +1487,7 @@
             rec = null;
             btn.classList.remove('recording');
             btn.textContent = '⏺ Rec';
-            toast(`Recording saved (${part} file${part > 1 ? 's' : ''})`);
+            toast(`Recording saved as .${chosen.ext.toUpperCase()} (${part} file${part > 1 ? 's' : ''})`);
           })(rec.onstop);
           rec.stop();
         } else {
@@ -1473,9 +1498,10 @@
       };
       stopRec = finish;
       startPart();
-      const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); btn.textContent = `⏹ ${pad(Math.floor(s / 60))}:${pad(s % 60)}`; }; // timer is on the button only, not in the video
+      const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); btn.textContent = `⏹ ${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
       tick(); const clock = setInterval(tick, 500);
-      btn.classList.add('recording'); toast('Recording layout (new file every 10 min)...');
+      btn.classList.add('recording');
+      toast(`Recording layout as .${chosen.ext.toUpperCase()} (new file every 10 min)...`);
     });
 
     // Fullscreen
