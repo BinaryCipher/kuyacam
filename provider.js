@@ -63,12 +63,14 @@ const ALIAS_MAP = {
 
 class StreamProvider {
   constructor() {
-    // Akamai Edge tokens per channel
+    // Official Akamai Edge token (shared acl=/* for all PBB live channels)
+    const officialToken = "hdntl=exp=1795312549~acl=%2f*~id=64667dd5-6407-4735-b98a-7ccec8572969~data=hdntl~hmac=95cd6482344faff5486d11db5f6bbab25d88ea335858064b5e7d6cce00477d40";
+
     this.tokenStore = {
-      all: { token: '', expiresAt: 0 },
-      din: { token: '', expiresAt: 0 },
-      ext: { token: '', expiresAt: 0 },
-      main: { token: '', expiresAt: 0 }
+      all: { token: officialToken, expiresAt: 1795312549000 },
+      din: { token: officialToken, expiresAt: 1795312549000 },
+      ext: { token: officialToken, expiresAt: 1795312549000 },
+      main: { token: officialToken, expiresAt: 1795312549000 }
     };
 
     // In-memory cache for initialization segments (.mp4)
@@ -96,17 +98,46 @@ class StreamProvider {
 
   /**
    * Phase 3: Manifest Engine with Dynamic Quality Selection & Sanitized ClearKey DRM
+   * Priority: Direct Akamai CDN live manifest (real-time edge without stale UTCTiming or Cloudflare proxies)
+   * Fallback: Upstream pbbcollab.com proxy
    */
   async getManifest(rawAlias, srv = 's1', maxQuality = null) {
     const alias = this.normalizeAlias(rawAlias);
-    const s = this.normalizeServer(srv);
+    const channel = AKAMAI_CHANNELS[alias];
 
+    // 1. Try Direct from Akamai first
+    const manifestParams = "hdntl=exp=1795312549~acl=%2f*~id=64667dd5-6407-4735-b98a-7ccec8572969~data=hdntl~hmac=95cd6482344faff5486d11db5f6bbab25d88ea335858064b5e7d6cce00477d40&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30AllAccessLivestream&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=e471ced8-7ab1-501d-a813-3c5bfa613d32&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=64667dd5-6407-4735-b98a-7ccec8572969&title=PBBCollab30AllAccessLivestream&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake";
+
+    if (channel && channel.baseUrl) {
+      try {
+        const directAkamaiUrl = `${channel.baseUrl}manifest.mpd?${manifestParams}`;
+        const akamaiRes = await fetch(directAkamaiUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+            'Referer': 'https://www.iwanttfc.com/',
+            'Origin': 'https://www.iwanttfc.com'
+          },
+          signal: AbortSignal.timeout(6000)
+        });
+
+        if (akamaiRes.ok) {
+          const directXml = await akamaiRes.text();
+          return this.rewriteManifest(directXml, alias, maxQuality);
+        }
+      } catch (akamaiErr) {
+        console.warn(`[manifest] Direct Akamai fetch failed for ${alias}, falling back to pbbcollab:`, akamaiErr.message);
+      }
+    }
+
+    // 2. Fallback to pbbcollab.com proxy if direct Akamai fails
+    const s = this.normalizeServer(srv);
     const upstreamUrl = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${s}`;
     const res = await fetch(upstreamUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Referer': 'https://pbbcollab.com/live'
-      }
+      },
+      signal: AbortSignal.timeout(5000)
     });
 
     if (!res.ok) {
@@ -115,9 +146,9 @@ class StreamProvider {
 
     const xml = await res.text();
 
-    // Extract Akamai token (hdntl=...)
+    // Extract Akamai token (hdntl=...) if tokenStore does not already have an unexpired token
     const tokenMatch = xml.match(/(hdntl=[^"&\s]+)/);
-    if (tokenMatch) {
+    if (tokenMatch && (!this.tokenStore[alias]?.token || Date.now() > this.tokenStore[alias]?.expiresAt)) {
       this.tokenStore[alias] = {
         token: tokenMatch[1],
         expiresAt: Date.now() + 3600000
@@ -135,6 +166,10 @@ class StreamProvider {
 
     // Remove any external BaseURL that could divert the browser
     out = out.replace(/<BaseURL>[^<]+<\/BaseURL>/gi, '');
+
+    // Strip stale/frozen UTCTiming tags so Shaka Player synchronizes with the true live wall clock
+    out = out.replace(/<UTCTiming[^>]*\/>/gi, '');
+    out = out.replace(/<UTCTiming[\s\S]*?<\/UTCTiming>/gi, '');
 
     // Server-Side Decryption Relay: Strip ALL ContentProtection tags so Shaka Player sees standard unencrypted MP4 DASH.
     // This allows the browser to play pure clear video without attaching EME MediaKeys, eliminating DRM canvas zeroing!
@@ -190,7 +225,9 @@ class StreamProvider {
 
     return new Promise((resolve, reject) => {
       const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+        'Referer': 'https://www.iwanttfc.com/',
+        'Origin': 'https://www.iwanttfc.com'
       };
       if (rangeHeader) headers['Range'] = rangeHeader;
 
