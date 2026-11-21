@@ -222,7 +222,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log('='.repeat(55));
   console.log(` 🟡 Kuya Cam Direct-Akamai Relay is RUNNING!`);
   console.log(` 🌐 Open in your browser: http://localhost:${PORT}`);

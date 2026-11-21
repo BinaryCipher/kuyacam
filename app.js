@@ -1353,14 +1353,14 @@
 
     $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
 
-    // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4, stop button, splits into a new file every 10 min until stopped
+    // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4/.webm, stop button, splits into a new file every 10 min until stopped
     let rec = null, stopRec = null;
-    if (!HTMLVideoElement.prototype.captureStream || !window.MediaRecorder) $('#recBtn')?.remove(); // e.g. iOS Safari
+    if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) $('#recBtn')?.remove();
     $('#recBtn')?.addEventListener('click', () => {
       const btn = $('#recBtn');
       if (rec) { stopRec(); return; }
       const mainV = players[state.main]?.video;
-      if (!mainV || !mainV.captureStream || mainV.readyState < 2) { toast('No playing video to record'); return; }
+      if (!mainV || mainV.readyState < 2) { toast('No playing video to record'); return; }
       const grid = $('#grid'), gr0 = grid.getBoundingClientRect(), scale = Math.min(1, 1920 / gr0.width);
       const cv = document.createElement('canvas');
       cv.width = Math.round(gr0.width * scale); cv.height = Math.round(gr0.height * scale);
@@ -1382,32 +1382,94 @@
       draw();
       const drawTimer = setInterval(draw, 1000 / 30); // shortcut: throttled by the browser when the tab is in background
       const stream = cv.captureStream(30);
-      mainV.captureStream().getAudioTracks().forEach(t => stream.addTrack(t)); // audio = main cam, captured at start
-      const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
-      const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm'; // shortcut: old browsers can't record mp4, fall back to webm
+
+      // Capture audio from active Web Audio graph or media element
+      try {
+        const p = players[state.main];
+        const aCtx = getAudioContext();
+        if (aCtx) {
+          if (!p.gainNode && p.video) applyAudioBoost(p, p.boost || 1.0);
+          if (p.gainNode) {
+            const audioDest = aCtx.createMediaStreamDestination();
+            p.gainNode.connect(audioDest);
+            audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+          }
+        }
+      } catch (err) {
+        console.warn('[recorder] Web Audio capture notice:', err);
+      }
+
+      if (stream.getAudioTracks().length === 0) {
+        try {
+          if (mainV.captureStream) {
+            mainV.captureStream().getAudioTracks().forEach(t => stream.addTrack(t));
+          } else if (mainV.mozCaptureStream) {
+            mainV.mozCaptureStream().getAudioTracks().forEach(t => stream.addTrack(t));
+          }
+        } catch (e) {
+          console.warn('[recorder] HTMLMediaElement.captureStream blocked for EME audio:', e.message);
+        }
+      }
+
+      const mimeCandidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+        'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4'
+      ];
+      const mime = mimeCandidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
+      const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
       const t0 = Date.now(), pad = n => String(n).padStart(2, '0');
       let part = 0, stopping = false, segTimer;
       // A fresh MediaRecorder per 10-min part so every file plays on its own; recording continues until the user stops
       const startPart = () => {
-        const chunks = [], n = ++part;
-        const r = rec = new MediaRecorder(stream, { mimeType: mime });
-        r.ondataavailable = e => e.data.size && chunks.push(e.data);
-        r.onstop = () => {
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(new Blob(chunks, { type: mime }));
-          a.download = `kuyacam-${new Date(t0).toISOString().replace(/[:.]/g, '-')}-part${pad(n)}.${ext}`;
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-          if (stopping) return;
-          startPart();
-        };
-        r.start(1000);
-        segTimer = setTimeout(() => r.state !== 'inactive' && r.stop(), 600000);
+        try {
+          const chunks = [], n = ++part;
+          const options = mime ? { mimeType: mime } : undefined;
+          const r = rec = new MediaRecorder(stream, options);
+          r.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
+          r.onstop = () => {
+            if (chunks.length === 0) {
+              console.warn('[recorder] No chunks captured in recording part');
+              return;
+            }
+            const blob = new Blob(chunks, { type: mime || 'video/webm' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `kuyacam-${new Date(t0).toISOString().replace(/[:.]/g, '-')}-part${pad(n)}.${ext}`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+            if (stopping) return;
+            startPart();
+          };
+          r.start(1000);
+          segTimer = setTimeout(() => r.state !== 'inactive' && r.stop(), 600000);
+        } catch (err) {
+          console.error('[recorder] MediaRecorder start error:', err);
+          toast(`Recording error: ${err.message}`);
+          finish();
+        }
       };
       const finish = () => {
-        stopping = true; clearTimeout(segTimer); clearInterval(drawTimer); clearInterval(clock);
-        rec.onstop = (orig => function () { orig.call(this); rec = null; btn.classList.remove('recording'); btn.textContent = '⏺ Rec'; toast(`Recording saved (${part} file${part > 1 ? 's' : ''})`); })(rec.onstop);
-        rec.stop();
+        stopping = true;
+        clearTimeout(segTimer);
+        clearInterval(drawTimer);
+        clearInterval(clock);
+        if (rec && rec.state !== 'inactive') {
+          rec.onstop = (orig => function () {
+            orig.call(this);
+            rec = null;
+            btn.classList.remove('recording');
+            btn.textContent = '⏺ Rec';
+            toast(`Recording saved (${part} file${part > 1 ? 's' : ''})`);
+          })(rec.onstop);
+          rec.stop();
+        } else {
+          rec = null;
+          btn.classList.remove('recording');
+          btn.textContent = '⏺ Rec';
+        }
       };
       stopRec = finish;
       startPart();
