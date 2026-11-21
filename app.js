@@ -824,12 +824,11 @@
           }
         }
 
-        p.player.configure({
-          drm: {
-            preferredKeySystems: ["org.w3.clearkey"],
-            clearKeys: allClearKeys,
-            retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
-          },
+        // Load MPEG-DASH (.mpd) or HLS with server option
+        const targetUrl = resolveStreamUrl(cam.url, index);
+        const isLocalDecrypted = targetUrl.startsWith('/') || targetUrl.includes('/manifest/');
+
+        const playerConfig = {
           streaming: {
             bufferingGoal: 4,
             rebufferingGoal: 1,
@@ -853,10 +852,21 @@
             useNetworkInformation: true,
             restrictions: {}
           }
-        });
+        };
 
-        // Load MPEG-DASH (.mpd) or HLS with server option
-        const targetUrl = resolveStreamUrl(cam.url, index);
+        // When using local Server-Side Decryption Relay, do NOT configure EME ClearKeys.
+        // This ensures the browser never binds MediaKeys to the <video> element, allowing
+        // 2D Canvas ctx.drawImage to capture genuine unencrypted video frames without DRM black zeroing!
+        if (!isLocalDecrypted && Object.keys(allClearKeys).length > 0) {
+          playerConfig.drm = {
+            preferredKeySystems: ["org.w3.clearkey"],
+            clearKeys: allClearKeys,
+            retryParameters: { maxAttempts: 5, baseDelay: 500, backoffFactor: 1.5 }
+          };
+        }
+
+        p.player.configure(playerConfig);
+
         const mimeType = (targetUrl.includes('.mpd') || targetUrl.includes('manifest')) ? 'application/dash+xml' : undefined;
         await p.player.load(targetUrl, null, mimeType);
         p.ready = true;
@@ -887,16 +897,16 @@
       p.video.addEventListener('resize', updateResBadge);
 
     } catch (e) {
-      console.warn(`Camera ${cam.number} load error:`, e);
+      console.error(`Camera ${cam.number} load error:`, e);
       p.err = true;
       if (loadingEl) {
         loadingEl.innerHTML = `
           <b style="color:var(--live);">CAM ${cam.number} OFFLINE</b>
-          <span style="font-size:10px;margin-top:4px;">Auto-reconnecting...</span>
+          <span style="font-size:10px;margin-top:4px;">${e?.message || 'Auto-reconnecting...'}</span>
         `;
       }
       setTimeout(() => {
-        if (p.err && players[index] === p) playCam(index);
+        if (p.err && players[index] === p) loadCamStream(index);
       }, 3000);
     }
   }
@@ -1353,76 +1363,67 @@
 
     $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
 
-    // High-Fidelity Recording Engine: Captures the live video layout via Tab/Display Capture
-    // Bypasses browser EME canvas zeroing (which renders solid black on DRM videos)
-    // Saves clean .MP4 / .MKV with real decrypted video frames and live audio
+    // High-Fidelity Multi-Cam Layout Recorder:
+    // Powered by Kuya Cam Server-Side Decryption Relay (unencrypted MP4 streams)
+    // 1-Click Silent Recording: Captures custom layout directly via Canvas + Web Audio API
+    // Zero browser permission dialogs, zero black DRM frames!
+    // Saves clean .MP4 (or .MKV) with timestamped chunks every 10 minutes until stopped.
     let rec = null, stopRec = null;
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) {
+    if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) {
       $('#recBtn')?.remove();
     }
-    $('#recBtn')?.addEventListener('click', async () => {
+    $('#recBtn')?.addEventListener('click', () => {
       const btn = $('#recBtn');
       if (rec) { stopRec(); return; }
 
-      // 1. Capture the live browser display surface (bypasses EME DRM black canvas zeroing)
-      let stream = null;
-      try {
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            displaySurface: 'browser',
-            frameRate: 30
-          },
-          audio: true,
-          preferCurrentTab: true,
-          selfBrowserSurface: 'include',
-          surfaceSwitching: 'include',
-          systemAudio: 'include'
+      const mainV = players[state.main]?.video;
+      if (!mainV || mainV.readyState < 2) {
+        toast('Wait for the main camera to load before recording');
+        return;
+      }
+
+      // 1. Compose the exact active multi-cam layout onto a virtual high-res canvas
+      const grid = $('#grid'), gr0 = grid.getBoundingClientRect(), scale = Math.min(1, 1920 / gr0.width);
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(gr0.width * scale);
+      cv.height = Math.round(gr0.height * scale);
+      const ctx = cv.getContext('2d');
+
+      const draw = () => {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        const g = grid.getBoundingClientRect(), sx = cv.width / g.width, sy = cv.height / g.height;
+        players.forEach(p => {
+          const v = p?.video, r = v?.getBoundingClientRect();
+          if (!v || !v.videoWidth || v.readyState < 2 || !r.width) return; // skips hidden tiles
+          const k = (v.classList.contains('fit-cover') ? Math.max : Math.min)(r.width / v.videoWidth, r.height / v.videoHeight);
+          const dw = v.videoWidth * k, dh = v.videoHeight * k;
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect((r.left - g.left) * sx, (r.top - g.top) * sy, r.width * sx, r.height * sy);
+          ctx.clip();
+          ctx.drawImage(v, (r.left - g.left + (r.width - dw) / 2) * sx, (r.top - g.top + (r.height - dh) / 2) * sy, dw * sx, dh * sy);
+          ctx.restore();
         });
-      } catch (err) {
-        if (err.name !== 'NotAllowedError') {
-          console.warn('[recorder] getDisplayMedia error:', err);
+      };
+      draw();
+      const drawTimer = setInterval(draw, 1000 / 30);
+      const stream = cv.captureStream(30);
+
+      // 2. Attach clean audio track from Web Audio API master gain
+      try {
+        const p = players[state.main];
+        const aCtx = getAudioContext();
+        if (aCtx && p?.gainNode) {
+          const audioDest = aCtx.createMediaStreamDestination();
+          p.gainNode.connect(audioDest);
+          audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
         }
-        toast('Recording cancelled');
-        return;
+      } catch (e) {
+        console.warn('[recorder] Web Audio notice:', e);
       }
 
-      if (!stream || stream.getVideoTracks().length === 0) {
-        toast('No video track available');
-        return;
-      }
-
-      // 2. Region Capture: Crop capture strictly to #grid (camera tiles only) if supported
-      if (window.CropTarget && typeof CropTarget.fromElement === 'function') {
-        try {
-          const gridEl = $('#grid');
-          if (gridEl) {
-            const cropTarget = await CropTarget.fromElement(gridEl);
-            const videoTrack = stream.getVideoTracks()[0];
-            if (videoTrack && videoTrack.cropTo) {
-              await videoTrack.cropTo(cropTarget);
-            }
-          }
-        } catch (e) {
-          console.warn('[recorder] Region capture notice:', e);
-        }
-      }
-
-      // 3. Attach audio track from Web Audio if browser tab audio was not included
-      if (stream.getAudioTracks().length === 0) {
-        try {
-          const p = players[state.main];
-          const aCtx = getAudioContext();
-          if (aCtx && p?.gainNode) {
-            const audioDest = aCtx.createMediaStreamDestination();
-            p.gainNode.connect(audioDest);
-            audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
-          }
-        } catch (e) {
-          console.warn('[recorder] Web Audio fallback notice:', e);
-        }
-      }
-
-      // 4. Prioritize standard MP4 (H.264) first for native Windows/Mac playback, then Matroska MKV
+      // 3. Prioritize standard MP4 (H.264) first for native Windows/Mac playback, then Matroska MKV
       const candidates = [
         { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
         { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
@@ -1491,6 +1492,7 @@
       const finish = () => {
         stopping = true;
         clearTimeout(segTimer);
+        clearInterval(drawTimer);
         clearInterval(clock);
         if (stream) {
           stream.getTracks().forEach(t => {
@@ -1512,14 +1514,6 @@
           btn.textContent = '⏺ Rec';
         }
       };
-
-      // Stop automatically if user clicks the native browser "Stop sharing" bar
-      const videoTrack = stream.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.addEventListener('ended', () => {
-          if (rec) stopRec();
-        });
-      }
 
       stopRec = finish;
       startPart();
