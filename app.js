@@ -1353,65 +1353,76 @@
 
     $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
 
-    // Records the #grid layout (video only, no overlays/buttons) via a canvas; follows layout changes. Saves .mp4/.webm, stop button, splits into a new file every 10 min until stopped
+    // High-Fidelity Recording Engine: Captures the live video layout via Tab/Display Capture
+    // Bypasses browser EME canvas zeroing (which renders solid black on DRM videos)
+    // Saves clean .MP4 / .MKV with real decrypted video frames and live audio
     let rec = null, stopRec = null;
-    if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) $('#recBtn')?.remove();
-    $('#recBtn')?.addEventListener('click', () => {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia || !window.MediaRecorder) {
+      $('#recBtn')?.remove();
+    }
+    $('#recBtn')?.addEventListener('click', async () => {
       const btn = $('#recBtn');
       if (rec) { stopRec(); return; }
-      const mainV = players[state.main]?.video;
-      if (!mainV || mainV.readyState < 2) { toast('No playing video to record'); return; }
-      const grid = $('#grid'), gr0 = grid.getBoundingClientRect(), scale = Math.min(1, 1920 / gr0.width);
-      const cv = document.createElement('canvas');
-      cv.width = Math.round(gr0.width * scale); cv.height = Math.round(gr0.height * scale);
-      const ctx = cv.getContext('2d');
-      const draw = () => {
-        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
-        const g = grid.getBoundingClientRect(), sx = cv.width / g.width, sy = cv.height / g.height;
-        players.forEach(p => {
-          const v = p?.video, r = v?.getBoundingClientRect();
-          if (!v || !v.videoWidth || v.readyState < 2 || !r.width) return; // skips hidden tiles
-          const k = (v.classList.contains('fit-cover') ? Math.max : Math.min)(r.width / v.videoWidth, r.height / v.videoHeight);
-          const dw = v.videoWidth * k, dh = v.videoHeight * k;
-          ctx.save();
-          ctx.beginPath(); ctx.rect((r.left - g.left) * sx, (r.top - g.top) * sy, r.width * sx, r.height * sy); ctx.clip();
-          ctx.drawImage(v, (r.left - g.left + (r.width - dw) / 2) * sx, (r.top - g.top + (r.height - dh) / 2) * sy, dw * sx, dh * sy);
-          ctx.restore();
-        });
-      };
-      draw();
-      const drawTimer = setInterval(draw, 1000 / 30); // shortcut: throttled by the browser when the tab is in background
-      const stream = cv.captureStream(30);
 
-      // Capture audio from active Web Audio graph or media element
+      // 1. Capture the live browser display surface (bypasses EME DRM black canvas zeroing)
+      let stream = null;
       try {
-        const p = players[state.main];
-        const aCtx = getAudioContext();
-        if (aCtx) {
-          if (!p.gainNode && p.video) applyAudioBoost(p, p.boost || 1.0);
-          if (p.gainNode) {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            displaySurface: 'browser',
+            frameRate: 30
+          },
+          audio: true,
+          preferCurrentTab: true,
+          selfBrowserSurface: 'include',
+          surfaceSwitching: 'include',
+          systemAudio: 'include'
+        });
+      } catch (err) {
+        if (err.name !== 'NotAllowedError') {
+          console.warn('[recorder] getDisplayMedia error:', err);
+        }
+        toast('Recording cancelled');
+        return;
+      }
+
+      if (!stream || stream.getVideoTracks().length === 0) {
+        toast('No video track available');
+        return;
+      }
+
+      // 2. Region Capture: Crop capture strictly to #grid (camera tiles only) if supported
+      if (window.CropTarget && typeof CropTarget.fromElement === 'function') {
+        try {
+          const gridEl = $('#grid');
+          if (gridEl) {
+            const cropTarget = await CropTarget.fromElement(gridEl);
+            const videoTrack = stream.getVideoTracks()[0];
+            if (videoTrack && videoTrack.cropTo) {
+              await videoTrack.cropTo(cropTarget);
+            }
+          }
+        } catch (e) {
+          console.warn('[recorder] Region capture notice:', e);
+        }
+      }
+
+      // 3. Attach audio track from Web Audio if browser tab audio was not included
+      if (stream.getAudioTracks().length === 0) {
+        try {
+          const p = players[state.main];
+          const aCtx = getAudioContext();
+          if (aCtx && p?.gainNode) {
             const audioDest = aCtx.createMediaStreamDestination();
             p.gainNode.connect(audioDest);
             audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
           }
-        }
-      } catch (err) {
-        console.warn('[recorder] Web Audio capture notice:', err);
-      }
-
-      if (stream.getAudioTracks().length === 0) {
-        try {
-          if (mainV.captureStream) {
-            mainV.captureStream().getAudioTracks().forEach(t => stream.addTrack(t));
-          } else if (mainV.mozCaptureStream) {
-            mainV.mozCaptureStream().getAudioTracks().forEach(t => stream.addTrack(t));
-          }
         } catch (e) {
-          console.warn('[recorder] HTMLMediaElement.captureStream blocked for EME audio:', e.message);
+          console.warn('[recorder] Web Audio fallback notice:', e);
         }
       }
 
-      // Prioritize standard MP4 (H.264) first for native Windows/Mac playback, then Matroska MKV
+      // 4. Prioritize standard MP4 (H.264) first for native Windows/Mac playback, then Matroska MKV
       const candidates = [
         { mime: 'video/mp4;codecs=avc1,mp4a.40.2', ext: 'mp4' },
         { mime: 'video/mp4;codecs=avc1', ext: 'mp4' },
@@ -1447,7 +1458,7 @@
       const now = new Date(t0);
       const timeStamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
       let part = 0, stopping = false, segTimer;
-      // A fresh MediaRecorder per 10-min part so every file plays on its own; recording continues until the user stops
+
       const startPart = () => {
         try {
           const chunks = [], n = ++part;
@@ -1476,11 +1487,16 @@
           finish();
         }
       };
+
       const finish = () => {
         stopping = true;
         clearTimeout(segTimer);
-        clearInterval(drawTimer);
         clearInterval(clock);
+        if (stream) {
+          stream.getTracks().forEach(t => {
+            try { t.stop(); } catch {}
+          });
+        }
         if (rec && rec.state !== 'inactive') {
           rec.onstop = (orig => function () {
             orig.call(this);
@@ -1496,6 +1512,15 @@
           btn.textContent = '⏺ Rec';
         }
       };
+
+      // Stop automatically if user clicks the native browser "Stop sharing" bar
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.addEventListener('ended', () => {
+          if (rec) stopRec();
+        });
+      }
+
       stopRec = finish;
       startPart();
       const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); btn.textContent = `⏹ ${pad(Math.floor(s / 60))}:${pad(s % 60)}`; };
