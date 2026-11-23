@@ -20,7 +20,7 @@ const AKAMAI_CHANNELS = {
   all: {
     name: "PBB All Access",
     alias: "all",
-    baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pbbcollab30allaccesslivestream/",
+    baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pbbcollaballaccesslivestream/",
     kid: "b75e0a8315d0499b834c00a3d5b91935",
     key: "39876c3c4f32a11dee56078febbb67dd"
   },
@@ -63,14 +63,15 @@ const ALIAS_MAP = {
 
 class StreamProvider {
   constructor() {
-    // Fresh Akamai Edge token (shared acl=/* for all PBB live channels)
-    const officialToken = "hdntl=exp=1795483879~acl=%2f*~id=4f1cb93b-715a-4f91-aadf-e27f46fed642~data=hdntl~hmac=8712f99ebf89725b2a20fd99d94a377e3b9f7f0dd08f92de618c15533fe44347";
+    // Akamai Edge tokens per channel
+    const cam1Token = "hdntl=exp=1795494836~acl=%2f*~id=49935f44-d506-40eb-ac4c-7f981dc3cd25~data=hdntl~hmac=b639487bb0f4aa662ec2d3d974b23c102ac4166acefa6911ad6a566931ba10a9";
+    const cam4Token = "hdntl=exp=1795483879~acl=%2f*~id=4f1cb93b-715a-4f91-aadf-e27f46fed642~data=hdntl~hmac=8712f99ebf89725b2a20fd99d94a377e3b9f7f0dd08f92de618c15533fe44347";
 
     this.tokenStore = {
-      all: { token: officialToken, expiresAt: 1795483879000 },
-      din: { token: officialToken, expiresAt: 1795483879000 },
-      ext: { token: officialToken, expiresAt: 1795483879000 },
-      main: { token: officialToken, expiresAt: 1795483879000 }
+      all: { token: cam1Token, expiresAt: 1795494836000 },
+      din: { token: cam1Token, expiresAt: 1795494836000 },
+      ext: { token: cam1Token, expiresAt: 1795494836000 },
+      main: { token: cam4Token, expiresAt: 1795483879000 }
     };
 
     // In-memory cache for initialization segments (.mp4)
@@ -106,10 +107,10 @@ class StreamProvider {
     const channel = AKAMAI_CHANNELS[alias];
 
     // 1. Try Direct from Akamai first
+    const cam1Params = "hdntl=exp=1795494836~acl=%2f*~id=49935f44-d506-40eb-ac4c-7f981dc3cd25~data=hdntl~hmac=b639487bb0f4aa662ec2d3d974b23c102ac4166acefa6911ad6a566931ba10a9&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30Extra&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=90762c6d-f01c-5bc9-bb6c-29c09e9045c5&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=49935f44-d506-40eb-ac4c-7f981dc3cd25&title=PBBCollab30Extra&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake";
     const cam4Params = "hdntl=exp=1795483879~acl=%2f*~id=4f1cb93b-715a-4f91-aadf-e27f46fed642~data=hdntl~hmac=8712f99ebf89725b2a20fd99d94a377e3b9f7f0dd08f92de618c15533fe44347&app_bundle=&app_name=iwant&app_store_url=&channel_name=PinoyBigBrotherCollabEdition30LIVE&conparid=54bbba0c-ada2-41ec-ba51-05e6de5e8305&contentType=Live&content_id=54bbba0c-ada2-41ec-ba51-05e6de5e8305&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=e03cbc70-ae69-514b-90da-ce15556fcd64&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=4f1cb93b-715a-4f91-aadf-e27f46fed642&title=PinoyBigBrotherCollabEdition30LIVE&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F54bbba0c-ada2-41ec-ba51-05e6de5e8305&us_privacy=1---&sentinel=awake";
 
-    const defaultParams = cam4Params;
-    const manifestParams = alias === 'main' ? cam4Params : defaultParams;
+    const manifestParams = alias === 'main' ? cam4Params : cam1Params;
 
     if (channel && channel.baseUrl) {
       try {
