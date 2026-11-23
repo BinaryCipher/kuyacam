@@ -66,9 +66,10 @@ async function handleManifest(req, res, parsedUrl) {
   const alias = provider.normalizeAlias(rawId);
   const srv = provider.normalizeServer(query.srv || query.server || 's1');
   const maxQuality = query.q || query.quality || null;
+  const noAudio = query.audio === '0' || query.noaudio === '1';
 
   try {
-    const xml = await provider.getManifest(alias, srv, maxQuality);
+    const xml = await provider.getManifest(alias, srv, maxQuality, noAudio);
     res.writeHead(200, {
       'Content-Type': 'application/dash+xml; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate'
