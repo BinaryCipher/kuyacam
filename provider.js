@@ -63,14 +63,14 @@ const ALIAS_MAP = {
 
 class StreamProvider {
   constructor() {
-    // Official Akamai Edge token (shared acl=/* for all PBB live channels)
-    const officialToken = "hdntl=exp=1795312549~acl=%2f*~id=64667dd5-6407-4735-b98a-7ccec8572969~data=hdntl~hmac=95cd6482344faff5486d11db5f6bbab25d88ea335858064b5e7d6cce00477d40";
+    // Fresh Akamai Edge token (shared acl=/* for all PBB live channels)
+    const officialToken = "hdntl=exp=1795483879~acl=%2f*~id=4f1cb93b-715a-4f91-aadf-e27f46fed642~data=hdntl~hmac=8712f99ebf89725b2a20fd99d94a377e3b9f7f0dd08f92de618c15533fe44347";
 
     this.tokenStore = {
-      all: { token: officialToken, expiresAt: 1795312549000 },
-      din: { token: officialToken, expiresAt: 1795312549000 },
-      ext: { token: officialToken, expiresAt: 1795312549000 },
-      main: { token: officialToken, expiresAt: 1795312549000 }
+      all: { token: officialToken, expiresAt: 1795483879000 },
+      din: { token: officialToken, expiresAt: 1795483879000 },
+      ext: { token: officialToken, expiresAt: 1795483879000 },
+      main: { token: officialToken, expiresAt: 1795483879000 }
     };
 
     // In-memory cache for initialization segments (.mp4)
@@ -101,12 +101,15 @@ class StreamProvider {
    * Priority: Direct Akamai CDN live manifest (real-time edge without stale UTCTiming or Cloudflare proxies)
    * Fallback: Upstream pbbcollab.com proxy
    */
-  async getManifest(rawAlias, srv = 's1', maxQuality = null) {
+  async getManifest(rawAlias, srv = 's1', maxQuality = null, noAudio = false) {
     const alias = this.normalizeAlias(rawAlias);
     const channel = AKAMAI_CHANNELS[alias];
 
     // 1. Try Direct from Akamai first
-    const manifestParams = "hdntl=exp=1795312549~acl=%2f*~id=64667dd5-6407-4735-b98a-7ccec8572969~data=hdntl~hmac=95cd6482344faff5486d11db5f6bbab25d88ea335858064b5e7d6cce00477d40&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30AllAccessLivestream&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=e471ced8-7ab1-501d-a813-3c5bfa613d32&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=64667dd5-6407-4735-b98a-7ccec8572969&title=PBBCollab30AllAccessLivestream&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake";
+    const cam4Params = "hdntl=exp=1795483879~acl=%2f*~id=4f1cb93b-715a-4f91-aadf-e27f46fed642~data=hdntl~hmac=8712f99ebf89725b2a20fd99d94a377e3b9f7f0dd08f92de618c15533fe44347&app_bundle=&app_name=iwant&app_store_url=&channel_name=PinoyBigBrotherCollabEdition30LIVE&conparid=54bbba0c-ada2-41ec-ba51-05e6de5e8305&contentType=Live&content_id=54bbba0c-ada2-41ec-ba51-05e6de5e8305&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=e03cbc70-ae69-514b-90da-ce15556fcd64&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=4f1cb93b-715a-4f91-aadf-e27f46fed642&title=PinoyBigBrotherCollabEdition30LIVE&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F54bbba0c-ada2-41ec-ba51-05e6de5e8305&us_privacy=1---&sentinel=awake";
+
+    const defaultParams = cam4Params;
+    const manifestParams = alias === 'main' ? cam4Params : defaultParams;
 
     if (channel && channel.baseUrl) {
       try {
@@ -122,7 +125,7 @@ class StreamProvider {
 
         if (akamaiRes.ok) {
           const directXml = await akamaiRes.text();
-          return this.rewriteManifest(directXml, alias, maxQuality);
+          return this.rewriteManifest(directXml, alias, maxQuality, noAudio);
         }
       } catch (akamaiErr) {
         console.warn(`[manifest] Direct Akamai fetch failed for ${alias}, falling back to pbbcollab:`, akamaiErr.message);
@@ -155,10 +158,10 @@ class StreamProvider {
       };
     }
 
-    return this.rewriteManifest(xml, alias, maxQuality);
+    return this.rewriteManifest(xml, alias, maxQuality, noAudio);
   }
 
-  rewriteManifest(xml, alias, maxQuality) {
+  rewriteManifest(xml, alias, maxQuality, noAudio = false) {
     // Point all media and initialization URLs to our local chunk proxy: /stream/:alias/:filename
     // Robust against bare filenames, relative paths, or full CDN/worker URLs in upstream manifest
     let out = xml.replace(/media="([^"?]*\/)?([^"/\\?]+)(?:\?[^"]*)?"/g, `media="/stream/${alias}/$2"`);
@@ -184,6 +187,11 @@ class StreamProvider {
     // Optional quality cap (e.g. max 720p if requested by user)
     if (maxQuality && (maxQuality === 720 || maxQuality === '720')) {
       out = out.replace(/<Representation[^>]+height="1080"[^>]*>[\s\S]*?<\/Representation>/gi, '');
+    }
+
+    // Optional strip audio (e.g. for side cameras in multi-camera composite)
+    if (noAudio) {
+      out = out.replace(/<AdaptationSet[^>]+(?:contentType="audio"|mimeType="audio\/mp4")[^>]*>[\s\S]*?<\/AdaptationSet>/gi, '');
     }
 
     return out;
