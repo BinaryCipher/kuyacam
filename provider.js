@@ -65,13 +65,13 @@ const ALIAS_MAP = {
 class StreamProvider {
   constructor() {
     // Akamai Edge tokens per channel
-    const cam1Token = "hdntl=exp=1795494836~acl=%2f*~id=49935f44-d506-40eb-ac4c-7f981dc3cd25~data=hdntl~hmac=b639487bb0f4aa662ec2d3d974b23c102ac4166acefa6911ad6a566931ba10a9";
+    const cam1Token = "hdntl=exp=1795587278~acl=%2f*~id=b11ac2ef-8885-4c54-a02a-ee86c496466c~data=hdntl~hmac=aadebcb7f10f9f925259b1e94e8eeb122049220b222fa56342e2d8b40f4a701d";
     const cam4Token = "hdntl=exp=1795580250~acl=%2f*~id=8ea490a8-8d37-4230-8cf3-b118adf8bac8~data=hdntl~hmac=28fcc4f61a5544b8b1d49aa777f6da60b4f5fe3b129932830e7e095881d48236";
     const cam5Token = "hdntl=exp=1795579119~acl=%2f*~id=b96e83de-4cd9-48a5-b1a8-3258744db946~data=hdntl~hmac=024189f9fbe9eb0c9e67c54a179fc42100e047b9c2a7fe8ba536f257c884d10b";
 
     this.tokenStore = {
-      all: { token: cam1Token, expiresAt: 1795494836000 },
-      din: { token: cam1Token, expiresAt: 1795494836000 },
+      all: { token: cam1Token, expiresAt: 1795587278000 },
+      din: { token: cam1Token, expiresAt: 1795587278000 },
       ext: { token: cam5Token, expiresAt: 1795579119000 },
       main: { token: cam4Token, expiresAt: 1795580250000 }
     };
@@ -109,7 +109,7 @@ class StreamProvider {
     const channel = AKAMAI_CHANNELS[alias];
 
     // 1. Try Direct from Akamai first
-    const cam1Params = "hdntl=exp=1795494836~acl=%2f*~id=49935f44-d506-40eb-ac4c-7f981dc3cd25~data=hdntl~hmac=b639487bb0f4aa662ec2d3d974b23c102ac4166acefa6911ad6a566931ba10a9&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30Extra&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=90762c6d-f01c-5bc9-bb6c-29c09e9045c5&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=49935f44-d506-40eb-ac4c-7f981dc3cd25&title=PBBCollab30Extra&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake";
+    const cam1Params = "hdntl=exp=1795587278~acl=%2f*~id=b11ac2ef-8885-4c54-a02a-ee86c496466c~data=hdntl~hmac=aadebcb7f10f9f925259b1e94e8eeb122049220b222fa56342e2d8b40f4a701d&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30Extra&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=1f0a40a3-587e-5424-9455-b9676cdda46f&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=b11ac2ef-8885-4c54-a02a-ee86c496466c&title=PBBCollab30Extra&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake";
     const cam4Params = "hdntl=exp=1795580250~acl=%2f*~id=8ea490a8-8d37-4230-8cf3-b118adf8bac8~data=hdntl~hmac=28fcc4f61a5544b8b1d49aa777f6da60b4f5fe3b129932830e7e095881d48236&app_bundle=&app_name=iwant&app_store_url=&channel_name=PinoyBigBrotherCollabEdition30LIVE&conparid=54bbba0c-ada2-41ec-ba51-05e6de5e8305&contentType=Live&content_id=54bbba0c-ada2-41ec-ba51-05e6de5e8305&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=882c6094-1ec5-5e6c-8395-0fcccabd4879&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=8ea490a8-8d37-4230-8cf3-b118adf8bac8&title=PinoyBigBrotherCollabEdition30LIVE&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F54bbba0c-ada2-41ec-ba51-05e6de5e8305&us_privacy=1---&sentinel=awake";
     const cam5Params = "hdntl=exp=1795579119~acl=%2f*~id=b96e83de-4cd9-48a5-b1a8-3258744db946~data=hdntl~hmac=024189f9fbe9eb0c9e67c54a179fc42100e047b9c2a7fe8ba536f257c884d10b&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30ExtraTask&conparid=c46ccfc3-9017-4e77-a2a5-a5d8b0073754&contentType=Live&content_id=c46ccfc3-9017-4e77-a2a5-a5d8b0073754&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=892435e7-9de6-51ea-90b8-092390c9fa07&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=en&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=G&sid=b96e83de-4cd9-48a5-b1a8-3258744db946&title=PBBCollab30ExtraTask&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2Fc46ccfc3-9017-4e77-a2a5-a5d8b0073754&us_privacy=1---&sentinel=awake";
 
