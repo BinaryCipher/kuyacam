@@ -180,6 +180,11 @@ const server = http.createServer((req, res) => {
           id: "cam-4", index: 3, number: "04", name: "MAIN LIVE", description: "24/7 House Broadcast",
           alias: "main", url: "/manifest/main.mpd",
           kid: "1044e7ece2d741bcafe80d8613da104f", key: "f5e17f169ff05ea40c5d3f065f523942"
+        },
+        {
+          id: "cam-5", index: 4, number: "05", name: "EXTRA TASK", description: "Task Area & Challenges",
+          alias: "task", url: "/manifest/task.mpd",
+          kid: "b750a40736a24e60b5a4f256208b92c5", key: "af07292597f692726dcac2bd297ddf8e"
         }
       ]
     }));

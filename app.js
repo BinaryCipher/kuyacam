@@ -46,6 +46,14 @@
     state.server = 's1';
   }
   let cams = store.getCams() || JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+  if (Array.isArray(window.DEFAULT_CAMS)) {
+    window.DEFAULT_CAMS.forEach(defCam => {
+      const exists = cams.some(c => c.id === defCam.id || c.alias === defCam.alias);
+      if (!exists) {
+        cams.push(JSON.parse(JSON.stringify(defCam)));
+      }
+    });
+  }
 
   const $ = selector => document.querySelector(selector);
   const $$ = selector => document.querySelectorAll(selector);
@@ -207,10 +215,10 @@
 
   // Resolve stream URL for camera and active server (s1 - s4)
   function resolveStreamUrl(rawUrl, index) {
-    const aliases = ['all', 'din', 'ext', 'main'];
-    const alias = aliases[index] || 'all';
+    const aliases = ['all', 'din', 'ext', 'main', 'task'];
+    const alias = (cams[index] && cams[index].alias) || aliases[index] || 'all';
     let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
-    if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1) {
+    if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1 || streamUrl.indexOf('akamaized.net') !== -1) {
       streamUrl = `/manifest/${alias}.mpd`;
     }
     const srv = state.server || 's1';
@@ -906,7 +914,7 @@
         `;
       }
       setTimeout(() => {
-        if (p.err && players[index] === p) loadCamStream(index);
+        if (p.err && players[index] === p) loadStream(index);
       }, 3000);
     }
   }
@@ -1031,8 +1039,8 @@
     // Update global header health tag
     const headerHealthTag = $('#systemHealthTag');
     if (headerHealthTag) {
-      headerHealthTag.textContent = `● ${liveCamsCount}/4 LIVE`;
-      headerHealthTag.className = 'tag health-tag' + (liveCamsCount === 4 ? '' : liveCamsCount > 0 ? ' warning' : ' danger');
+      headerHealthTag.textContent = `● ${liveCamsCount}/${cams.length} LIVE`;
+      headerHealthTag.className = 'tag health-tag' + (liveCamsCount === cams.length ? '' : liveCamsCount > 0 ? ' warning' : ' danger');
     }
   }
   setInterval(updateTelemetry, 1000);
@@ -1093,7 +1101,7 @@
 
   // Layout switcher: 'grid', 'top', 'side', 'duo', 'single'
   function applyLayout() {
-    grid.className = `layout-${state.layout} ${state.hideCam4 ? 'hide-cam4' : ''}`;
+    grid.className = `layout-${state.layout} cams-${cams.length} ${state.hideCam4 ? 'hide-cam4' : ''}`;
 
     // Highlight active layout button
     $$('#layoutGrp button').forEach(b => {
@@ -1135,9 +1143,10 @@
       if (state.layout === 'single') {
         p.tile.classList.toggle('hidden-tile', idx !== state.main);
       } else if (state.layout === 'duo') {
-        const availableIndices = state.hideCam4 ? [0, 1, 2] : [0, 1, 2, 3];
-        let second = (state.main + 1) % availableIndices.length;
-        if (second === state.main) second = (second + 1) % availableIndices.length;
+        const availableIndices = cams.map((_, i) => i).filter(i => !(i === 3 && state.hideCam4));
+        let mPos = availableIndices.indexOf(state.main);
+        if (mPos === -1) mPos = 0;
+        let second = availableIndices[(mPos + 1) % availableIndices.length];
         p.tile.classList.toggle('hidden-tile', idx !== state.main && idx !== second);
       } else {
         p.tile.classList.remove('hidden-tile');
@@ -1652,7 +1661,7 @@
   }
 
   function resetSettings() {
-    if (confirm('Reset all 4 camera streams and ClearKey pairs to defaults?')) {
+    if (confirm(`Reset all ${cams.length} camera streams and ClearKey pairs to defaults?`)) {
       localStorage.removeItem('kuyacam_cams');
       cams = JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
       openSettings();
@@ -1667,7 +1676,7 @@
     window.addEventListener('keydown', e => {
       if (e.target.matches('input, textarea')) return;
       if (e.key === 'Escape') { closeSettings(); return; }
-      if (/^[1-4]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
+      if (/^[1-5]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
 
       const k = e.key.toLowerCase();
       if (k === 'f') {

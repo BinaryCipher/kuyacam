@@ -228,15 +228,23 @@ header.show-header {
   background: #000000;
 }
 
-/* Grid Layout Modes (4 Cameras) */
+/* Grid Layout Modes (4 or 5 Cameras) */
 #grid.layout-grid {
   grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+#grid.layout-grid.cams-5 {
+  grid-template-columns: repeat(3, 1fr);
   grid-template-rows: 1fr 1fr;
 }
 
 #grid.layout-top {
   --top-ratio: 72%;
   grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: var(--top-ratio) 6px 1fr;
+}
+#grid.layout-top.cams-5 {
+  grid-template-columns: repeat(4, 1fr);
   grid-template-rows: var(--top-ratio) 6px 1fr;
 }
 #grid.layout-top .tile.main {
@@ -252,6 +260,10 @@ header.show-header {
   --side-ratio: 75%;
   grid-template-columns: var(--side-ratio) 6px 1fr;
   grid-template-rows: repeat(3, 1fr);
+}
+#grid.layout-side.cams-5 {
+  grid-template-columns: var(--side-ratio) 6px 1fr;
+  grid-template-rows: repeat(4, 1fr);
 }
 #grid.layout-side .tile.main {
   grid-column: 1 !important;
@@ -271,14 +283,22 @@ header.show-header {
   grid-template-rows: 1fr;
 }
 
-/* Grid Layout Modes when Cam 4 is HIDDEN (3 Cameras) */
+/* Grid Layout Modes when Cam 4 is HIDDEN (3 or 4 Cameras visible) */
 #grid.hide-cam4.layout-grid {
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: 1fr;
 }
+#grid.hide-cam4.layout-grid.cams-5 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
 
 #grid.hide-cam4.layout-top {
   grid-template-columns: 1fr 1fr;
+  grid-template-rows: var(--top-ratio, 72%) 6px 1fr;
+}
+#grid.hide-cam4.layout-top.cams-5 {
+  grid-template-columns: repeat(3, 1fr);
   grid-template-rows: var(--top-ratio, 72%) 6px 1fr;
 }
 #grid.hide-cam4.layout-top .tile.main {
@@ -292,6 +312,10 @@ header.show-header {
 #grid.hide-cam4.layout-side {
   grid-template-columns: var(--side-ratio, 75%) 6px 1fr;
   grid-template-rows: 1fr 1fr;
+}
+#grid.hide-cam4.layout-side.cams-5 {
+  grid-template-columns: var(--side-ratio, 75%) 6px 1fr;
+  grid-template-rows: repeat(3, 1fr);
 }
 #grid.hide-cam4.layout-side .tile.main {
   grid-column: 1 !important;
