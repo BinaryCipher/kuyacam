@@ -163,31 +163,100 @@ const server = http.createServer((req, res) => {
       cams: [
         {
           id: "cam-1", index: 0, number: "01", name: "ALL ACCESS", description: "Activity Area & Rooms",
-          alias: "all", url: "/manifest/all.mpd",
+          alias: "all", url: "/manifest/all.mpd", status: "LIVE",
           kid: "b75e0a8315d0499b834c00a3d5b91935", key: "39876c3c4f32a11dee56078febbb67dd"
         },
         {
           id: "cam-2", index: 1, number: "02", name: "DINING AREA", description: "Kitchen & Living Room",
-          alias: "din", url: "/manifest/din.mpd",
+          alias: "din", url: "/manifest/din.mpd", status: "INACTIVE",
           kid: "ea6588d030c94ca89925ac0c49974430", key: "3e6de4afee1eff8e14f9506b76ac9ee6"
         },
         {
           id: "cam-3", index: 2, number: "03", name: "EXTERNAL DEN", description: "Garden, Pool & Outdoor",
-          alias: "ext", url: "/manifest/ext.mpd",
+          alias: "ext", url: "/manifest/ext.mpd", status: "LIVE",
           kid: "b750a40736a24e60b5a4f256208b92c5", key: "af07292597f692726dcac2bd297ddf8e"
         },
         {
           id: "cam-4", index: 3, number: "04", name: "MAIN LIVE", description: "24/7 House Broadcast",
-          alias: "main", url: "/manifest/main.mpd",
+          alias: "main", url: "/manifest/main.mpd", status: "LIVE",
           kid: "1044e7ece2d741bcafe80d8613da104f", key: "f5e17f169ff05ea40c5d3f065f523942"
         },
         {
           id: "cam-5", index: 4, number: "05", name: "EXTRA TASK", description: "Task Area & Challenges",
-          alias: "task", url: "/manifest/task.mpd",
+          alias: "task", url: "/manifest/task.mpd", status: "LIVE",
           kid: "b750a40736a24e60b5a4f256208b92c5", key: "af07292597f692726dcac2bd297ddf8e"
         }
       ]
     }));
+    return;
+  }
+
+  // 3. Cam Names & Live Health Status Endpoint (/api/status, /status, /api/cams)
+  if (pathname === '/api/status' || pathname === '/status' || pathname === '/api/cams') {
+    setCorsHeaders(res);
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+
+    const cams = [
+      {
+        number: "01",
+        id: "cam-1",
+        name: "ALL ACCESS",
+        alias: "all",
+        status: (provider.tokenStore.all && Date.now() < provider.tokenStore.all.expiresAt) ? "LIVE" : "TOKEN_EXPIRED",
+        manifestUrl: "/manifest/all.mpd",
+        description: "Activity Area & Rooms",
+        tokenExpiresAt: provider.tokenStore.all ? new Date(provider.tokenStore.all.expiresAt).toISOString() : null
+      },
+      {
+        number: "02",
+        id: "cam-2",
+        name: "DINING AREA",
+        alias: "din",
+        status: "INACTIVE",
+        manifestUrl: "/manifest/din.mpd",
+        description: "Kitchen & Living Room",
+        note: "Upstream broadcast on Akamai currently inactive/ended"
+      },
+      {
+        number: "03",
+        id: "cam-3",
+        name: "EXTERNAL DEN",
+        alias: "ext",
+        status: (provider.tokenStore.ext && Date.now() < provider.tokenStore.ext.expiresAt) ? "LIVE" : "TOKEN_EXPIRED",
+        manifestUrl: "/manifest/ext.mpd",
+        description: "Garden, Pool & Outdoor",
+        tokenExpiresAt: provider.tokenStore.ext ? new Date(provider.tokenStore.ext.expiresAt).toISOString() : null
+      },
+      {
+        number: "04",
+        id: "cam-4",
+        name: "MAIN LIVE",
+        alias: "main",
+        status: (provider.tokenStore.main && Date.now() < provider.tokenStore.main.expiresAt) ? "LIVE" : "TOKEN_EXPIRED",
+        manifestUrl: "/manifest/main.mpd",
+        description: "24/7 House Broadcast",
+        tokenExpiresAt: provider.tokenStore.main ? new Date(provider.tokenStore.main.expiresAt).toISOString() : null
+      },
+      {
+        number: "05",
+        id: "cam-5",
+        name: "EXTRA TASK",
+        alias: "task",
+        status: (provider.tokenStore.task && Date.now() < provider.tokenStore.task.expiresAt) ? "LIVE" : "TOKEN_EXPIRED",
+        manifestUrl: "/manifest/task.mpd",
+        description: "Task Area & Challenges",
+        tokenExpiresAt: provider.tokenStore.task ? new Date(provider.tokenStore.task.expiresAt).toISOString() : null
+      }
+    ];
+
+    const liveCount = cams.filter(c => c.status === "LIVE").length;
+
+    res.end(JSON.stringify({
+      success: true,
+      timestamp: new Date().toISOString(),
+      summary: `${liveCount}/${cams.length} LIVE`,
+      cams: cams
+    }, null, 2));
     return;
   }
 
