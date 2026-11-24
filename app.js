@@ -9,10 +9,11 @@
 (() => {
   const DEFAULT_STATE = {
     layout: 'grid', // 'grid', 'top', 'side', 'duo', 'single'
-    main: 0,        // Index of main camera (0-3)
+    main: 0,        // Index of main camera (0-4)
     fit: 'contain', // 'contain' or 'cover'
     solo: true,     // Solo audio: unmuting one camera mutes the others
-    hideCam4: false,// Option to hide Cam 4
+    hideCam4: false,// Option to hide Cam 4 (legacy compatibility)
+    hiddenCams: [], // Indices of hidden cameras, e.g. [1, 3]
     globalBoost: 1.0,// Audio boost multiplier: 1.0, 1.5, 2.0, 3.0
     server: 's1'    // Active stream server: 's1', 's2', 's3', 's4'
   };
@@ -39,6 +40,9 @@
   };
 
   const state = Object.assign({}, DEFAULT_STATE, store.getState() || {});
+  if (!Array.isArray(state.hiddenCams)) {
+    state.hiddenCams = state.hideCam4 ? [3] : [];
+  }
   const urlSrv = new URLSearchParams(window.location.search).get('srv') || new URLSearchParams(window.location.search).get('server');
   if (urlSrv && /^s[1-4]$/i.test(urlSrv)) {
     state.server = urlSrv.toLowerCase();
@@ -205,12 +209,28 @@
     // Try fetching secure stream config from API endpoint
     if (!isLocal) await loadSecureStreams();
 
+    renderHeaderCamButtons();
     buildTiles();
     applyLayout();
     updateServerUI();
     wireHeaderEvents();
     wireKeyboard();
     wireAuthEvents();
+  }
+
+  function renderHeaderCamButtons() {
+    const camGrp = $('#camGrp');
+    const visGrp = $('#camVisGrp');
+    if (camGrp) {
+      camGrp.innerHTML = '<span class="lbl">Main</span>' + cams.map((cam, i) =>
+        `<button data-cam="${i}" class="${i === state.main ? 'on' : ''} ${isCamHidden(i) ? 'dimmed' : ''}">${i + 1}</button>`
+      ).join('');
+    }
+    if (visGrp) {
+      visGrp.innerHTML = '<span class="lbl">Show</span>' + cams.map((cam, i) =>
+        `<button data-vis-cam="${i}" class="${!isCamHidden(i) ? 'on' : 'dimmed'}" title="Toggle Cam ${cam.number} Visibility">${i + 1}</button>`
+      ).join('');
+    }
   }
 
   // Resolve stream URL for camera and active server (s1 - s4)
@@ -297,7 +317,7 @@
             <button class="zout-btn" data-index="${index}" title="Zoom out (−)">−</button>
             <button class="z0-btn" data-index="${index}" title="Reset zoom (Double click)">1.0×</button>
             <button class="zin-btn" data-index="${index}" title="Zoom in (+)">+</button>
-            ${index === 3 ? '<button class="hide-cam4-tile-btn" title="Hide this camera">HIDE</button>' : ''}
+            <button class="hide-tile-btn" data-index="${index}" title="Hide Cam ${cam.number}">HIDE</button>
             <button class="reload-btn" data-index="${index}" title="Reload Feed">↻</button>
             <button class="main-btn" data-index="${index}" title="Set as Main Camera">FOCUS</button>
           </div>
@@ -1084,66 +1104,105 @@
     players.length = 0;
   }
 
-  // Toggle Cam 4 visibility
-  function toggleCam4() {
-    state.hideCam4 = !state.hideCam4;
-    if (state.hideCam4 && state.main === 3) {
-      state.main = 0;
+  // Individual camera visibility helpers
+  function isCamHidden(index) {
+    return Array.isArray(state.hiddenCams) && state.hiddenCams.includes(index);
+  }
+
+  function toggleCam(index) {
+    if (!Array.isArray(state.hiddenCams)) state.hiddenCams = [];
+    const isHidden = state.hiddenCams.includes(index);
+    if (isHidden) {
+      // Unhide
+      state.hiddenCams = state.hiddenCams.filter(i => i !== index);
+      if (index === 3) state.hideCam4 = false;
+      const p = players[index];
+      if (p && p.player) loadStream(index);
+      toast(`Cam ${cams[index]?.number || (index + 1)} Visible`);
+    } else {
+      // Prevent hiding all cameras
+      const visibleCount = cams.filter((_, i) => !state.hiddenCams.includes(i)).length;
+      if (visibleCount <= 1) {
+        toast('At least one camera must remain visible');
+        return;
+      }
+      state.hiddenCams.push(index);
+      if (index === 3) state.hideCam4 = true;
+      const p = players[index];
+      if (p) {
+        if (p.video) p.video.muted = true;
+        if (p.player && p.player.stop) p.player.stop().catch(() => {});
+      }
+      // If hiding the main camera, pick the next available visible camera
+      if (state.main === index) {
+        const nextVis = cams.findIndex((_, i) => !state.hiddenCams.includes(i));
+        if (nextVis !== -1) state.main = nextVis;
+      }
+      toast(`Cam ${cams[index]?.number || (index + 1)} Hidden`);
     }
-    const p4 = players[3];
-    if (p4 && p4.player) {
-      if (state.hideCam4 && p4.player.stop) p4.player.stop().catch(() => {});
-      else if (!state.hideCam4) loadStream(3);
-    }
+    store.setState(state);
     applyLayout();
-    toast(state.hideCam4 ? 'Cam 4 Hidden' : 'Cam 4 Visible');
+  }
+
+  function toggleCam4() {
+    toggleCam(3);
   }
 
   // Layout switcher: 'grid', 'top', 'side', 'duo', 'single'
   function applyLayout() {
-    grid.className = `layout-${state.layout} cams-${cams.length} ${state.hideCam4 ? 'hide-cam4' : ''}`;
+    const hidden = Array.isArray(state.hiddenCams) ? state.hiddenCams : [];
+    const visibleCount = cams.filter((_, idx) => !hidden.includes(idx)).length;
+    const isCam4Hidden = hidden.includes(3);
+
+    grid.className = `layout-${state.layout} cams-${cams.length} vis-${visibleCount} ${isCam4Hidden ? 'hide-cam4' : ''}`;
 
     // Highlight active layout button
     $$('#layoutGrp button').forEach(b => {
       b.classList.toggle('on', b.dataset.layout === state.layout);
     });
 
-    // Update Cam 4 toggle button in header
+    // Update Cam Show/Hide buttons in header
+    $$('#camVisGrp button').forEach(b => {
+      const idx = +b.dataset.visCam;
+      const isHidden = hidden.includes(idx);
+      b.classList.toggle('on', !isHidden);
+      b.classList.toggle('dimmed', isHidden);
+      b.title = isHidden ? `Show Cam ${cams[idx]?.number || (idx + 1)}` : `Hide Cam ${cams[idx]?.number || (idx + 1)}`;
+    });
+
+    // Update Cam Main selector buttons in header
+    $$('#camGrp button').forEach(b => {
+      const idx = +b.dataset.cam;
+      const isHidden = hidden.includes(idx);
+      b.classList.toggle('on', idx === state.main);
+      b.classList.toggle('dimmed', isHidden);
+    });
+
+    // Update Cam 4 toggle button in header if present
     const toggleCam4Btn = $('#toggleCam4Btn');
-    const cam4SelectBtn = $('#cam4SelectBtn');
     if (toggleCam4Btn) {
-      toggleCam4Btn.textContent = state.hideCam4 ? 'Cam 4: OFF' : 'Cam 4: ON';
-      toggleCam4Btn.classList.toggle('dimmed', state.hideCam4);
-      toggleCam4Btn.classList.toggle('on', !state.hideCam4);
-    }
-    if (cam4SelectBtn) {
-      cam4SelectBtn.classList.toggle('dimmed', state.hideCam4);
+      toggleCam4Btn.textContent = isCam4Hidden ? 'Cam 4: OFF' : 'Cam 4: ON';
+      toggleCam4Btn.classList.toggle('dimmed', isCam4Hidden);
+      toggleCam4Btn.classList.toggle('on', !isCam4Hidden);
     }
 
-    // Handle Cam 4 playback when hidden
-    const p4 = players[3];
-    if (p4 && p4.video) {
-      if (state.hideCam4) {
-        p4.video.muted = true;
-      }
-    }
-
-    // Update tile visibility based on layout and hideCam4
+    // Update tile visibility based on layout and hiddenCams
     players.forEach((p, idx) => {
       if (!p || !p.tile) return;
 
       p.tile.classList.toggle('main', idx === state.main);
       p.tile.classList.toggle('selected', idx === state.main);
 
-      if (idx === 3 && state.hideCam4) {
+      if (hidden.includes(idx)) {
         p.tile.classList.add('hidden-tile');
+        if (p.video) p.video.muted = true;
         return;
       }
 
       if (state.layout === 'single') {
         p.tile.classList.toggle('hidden-tile', idx !== state.main);
       } else if (state.layout === 'duo') {
-        const availableIndices = cams.map((_, i) => i).filter(i => !(i === 3 && state.hideCam4));
+        const availableIndices = cams.map((_, i) => i).filter(i => !hidden.includes(i));
         let mPos = availableIndices.indexOf(state.main);
         if (mPos === -1) mPos = 0;
         let second = availableIndices[(mPos + 1) % availableIndices.length];
@@ -1151,11 +1210,6 @@
       } else {
         p.tile.classList.remove('hidden-tile');
       }
-    });
-
-    // Update cam group buttons in header
-    $$('#camGrp button').forEach(b => {
-      b.classList.toggle('on', +b.dataset.cam === state.main);
     });
 
     // Update header zoom button to reflect main camera
@@ -1173,9 +1227,8 @@
 
   // Set Main Camera
   function setMainCam(index) {
-    if (index === 3 && state.hideCam4) {
-      toast('Cam 4 is currently hidden. Click "Cam 4: OFF" to show it.');
-      return;
+    if (isCamHidden(index)) {
+      toggleCam(index); // Auto-unhide if user selects it as main
     }
     state.main = index;
     if (state.solo) {
@@ -1185,7 +1238,7 @@
       updateMuteUI();
     }
     applyLayout();
-    toast(`Main: Cam ${cams[index].number} (${cams[index].name})`);
+    toast(`Main: Cam ${cams[index]?.number || (index + 1)} (${cams[index]?.name || ''})`);
   }
 
   // Audio Solo & Mute Coordination
@@ -1269,10 +1322,12 @@
       btn.addEventListener('click', () => setMainCam(+btn.dataset.index));
     });
 
-    const hideCam4TileBtn = $('.hide-cam4-tile-btn');
-    if (hideCam4TileBtn) {
-      hideCam4TileBtn.addEventListener('click', () => toggleCam4());
-    }
+    $$('.hide-tile-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCam(+btn.dataset.index);
+      });
+    });
   }
 
   // Wire header buttons
@@ -1323,14 +1378,21 @@
       applyLayout();
     });
 
-    // Cam 1-4 switchers in header
-    $('#camGrp').addEventListener('click', e => {
+    // Cam 1-5 switchers in header
+    $('#camGrp')?.addEventListener('click', e => {
       const btn = e.target.closest('button');
       if (!btn) return;
       setMainCam(+btn.dataset.cam);
     });
 
-    // Toggle Cam 4 button in header
+    // Cam Show/Hide visibility switchers in header
+    $('#camVisGrp')?.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn || btn.dataset.visCam === undefined) return;
+      toggleCam(+btn.dataset.visCam);
+    });
+
+    // Toggle Cam 4 button in header (legacy)
     const toggleCam4Btn = $('#toggleCam4Btn');
     if (toggleCam4Btn) {
       toggleCam4Btn.addEventListener('click', toggleCam4);
@@ -1656,6 +1718,7 @@
     store.setCams(cams);
     closeSettings();
     toast('Stream settings saved. Reloading...');
+    renderHeaderCamButtons();
     buildTiles();
     applyLayout();
   }
@@ -1666,6 +1729,7 @@
       cams = JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
       openSettings();
       toast('Reset to default stream configs');
+      renderHeaderCamButtons();
       buildTiles();
       applyLayout();
     }
@@ -1693,7 +1757,7 @@
       } else if (k === 'r') {
         reloadAllFeeds();
       } else if (k === 'h') {
-        toggleCam4();
+        toggleCam(state.main);
       } else if (k === 'b') {
         cycleCamBoost(state.main);
       } else if (e.key === '+' || e.key === '=') {
