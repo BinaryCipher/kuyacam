@@ -180,11 +180,6 @@ const server = http.createServer((req, res) => {
           id: "cam-4", index: 3, number: "04", name: "MAIN LIVE", description: "24/7 House Broadcast",
           alias: "main", url: "/manifest/main.mpd", status: "LIVE",
           kid: "1044e7ece2d741bcafe80d8613da104f", key: "f5e17f169ff05ea40c5d3f065f523942"
-        },
-        {
-          id: "cam-5", index: 4, number: "05", name: "EXTRA TASK", description: "Task Area & Challenges",
-          alias: "task", url: "/manifest/task.mpd", status: "LIVE",
-          kid: "b750a40736a24e60b5a4f256208b92c5", key: "af07292597f692726dcac2bd297ddf8e"
         }
       ]
     }));
@@ -236,16 +231,6 @@ const server = http.createServer((req, res) => {
         manifestUrl: "/manifest/main.mpd",
         description: "24/7 House Broadcast",
         tokenExpiresAt: provider.tokenStore.main ? new Date(provider.tokenStore.main.expiresAt).toISOString() : null
-      },
-      {
-        number: "05",
-        id: "cam-5",
-        name: "EXTRA TASK",
-        alias: "task",
-        status: (provider.tokenStore.task && Date.now() < provider.tokenStore.task.expiresAt) ? "LIVE" : "TOKEN_EXPIRED",
-        manifestUrl: "/manifest/task.mpd",
-        description: "Task Area & Challenges",
-        tokenExpiresAt: provider.tokenStore.task ? new Date(provider.tokenStore.task.expiresAt).toISOString() : null
       }
     ];
 

@@ -9,7 +9,7 @@
 (() => {
   const DEFAULT_STATE = {
     layout: 'grid', // 'grid', 'top', 'side', 'duo', 'single'
-    main: 0,        // Index of main camera (0-4)
+    main: 0,        // Index of main camera (0-3)
     fit: 'contain', // 'contain' or 'cover'
     solo: true,     // Solo audio: unmuting one camera mutes the others
     hideCam4: false,// Option to hide Cam 4 (legacy compatibility)
@@ -50,6 +50,9 @@
     state.server = 's1';
   }
   let cams = store.getCams() || JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
+  // Purge any removed cameras (such as cam-5 / task) from cached state
+  const validIds = new Set((window.DEFAULT_CAMS || []).map(c => c.id));
+  cams = cams.filter(c => validIds.has(c.id));
   if (Array.isArray(window.DEFAULT_CAMS)) {
     window.DEFAULT_CAMS.forEach(defCam => {
       const exists = cams.some(c => c.id === defCam.id || c.alias === defCam.alias);
@@ -58,6 +61,9 @@
       }
     });
   }
+  store.setCams(cams);
+  if (state.main >= cams.length) state.main = 0;
+  state.hiddenCams = (state.hiddenCams || []).filter(idx => idx < cams.length);
 
   const $ = selector => document.querySelector(selector);
   const $$ = selector => document.querySelectorAll(selector);
@@ -235,7 +241,7 @@
 
   // Resolve stream URL for camera and active server (s1 - s4)
   function resolveStreamUrl(rawUrl, index) {
-    const aliases = ['all', 'din', 'ext', 'main', 'task'];
+    const aliases = ['all', 'din', 'ext', 'main'];
     const alias = (cams[index] && cams[index].alias) || aliases[index] || 'all';
     let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
     if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1 || streamUrl.indexOf('akamaized.net') !== -1) {
@@ -1740,7 +1746,7 @@
     window.addEventListener('keydown', e => {
       if (e.target.matches('input, textarea')) return;
       if (e.key === 'Escape') { closeSettings(); return; }
-      if (/^[1-5]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
+      if (/^[1-4]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
 
       const k = e.key.toLowerCase();
       if (k === 'f') {

@@ -44,13 +44,6 @@ const AKAMAI_CHANNELS = {
     baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pinoybigbrothercollabedition30live/",
     kid: "1044e7ece2d741bcafe80d8613da104f",
     key: "f5e17f169ff05ea40c5d3f065f523942"
-  },
-  task: {
-    name: "PBB Extra Task",
-    alias: "task",
-    baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pbbcollab30allaccesslivestream-externalden/",
-    kid: "b750a40736a24e60b5a4f256208b92c5",
-    key: "af07292597f692726dcac2bd297ddf8e"
   }
 };
 
@@ -58,8 +51,7 @@ const CHANNEL_KEYS = {
   all: Buffer.from(AKAMAI_CHANNELS.all.key, 'hex'),
   din: Buffer.from(AKAMAI_CHANNELS.din.key, 'hex'),
   ext: Buffer.from(AKAMAI_CHANNELS.ext.key, 'hex'),
-  main: Buffer.from(AKAMAI_CHANNELS.main.key, 'hex'),
-  task: Buffer.from(AKAMAI_CHANNELS.task.key, 'hex')
+  main: Buffer.from(AKAMAI_CHANNELS.main.key, 'hex')
 };
 
 const ALIAS_MAP = {
@@ -67,7 +59,7 @@ const ALIAS_MAP = {
   '2': 'din', 'cam2': 'din', 'cam-2': 'din', 'din': 'din', 'dining': 'din',
   '3': 'ext', 'cam3': 'ext', 'cam-3': 'ext', 'ext': 'ext',
   '4': 'main', 'cam4': 'main', 'cam-4': 'main', 'main': 'main',
-  '5': 'task', 'cam5': 'task', 'cam-5': 'task', 'task': 'task', 'extra': 'task'
+  '5': 'ext', 'cam5': 'ext', 'cam-5': 'ext', 'task': 'ext', 'extra': 'ext'
 };
 
 class StreamProvider {
@@ -81,8 +73,7 @@ class StreamProvider {
       all: { token: cam1Token, expiresAt: 1795494836000 },
       din: { token: cam1Token, expiresAt: 1795494836000 },
       ext: { token: cam5Token, expiresAt: 1795579119000 },
-      main: { token: cam4Token, expiresAt: 1795580250000 },
-      task: { token: cam5Token, expiresAt: 1795579119000 }
+      main: { token: cam4Token, expiresAt: 1795580250000 }
     };
 
     // In-memory cache for initialization segments (.mp4)
