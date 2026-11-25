@@ -301,6 +301,7 @@
             <span class="camname">${cam.name}</span>
             <span class="badge live">LIVE</span>
             <span class="badge health health-good" id="health-badge-${index}">● OPTIMAL</span>
+            <span class="badge token" id="token-badge-${index}" style="display:none;" title="Akamai token time remaining"></span>
             <span class="badge zoom" id="zoom-badge-${index}" style="display:none;">1.0×</span>
             <span class="badge boost" id="boost-badge-${index}" style="display:none;">BOOST 200%</span>
             ${cam.kid && cam.key ? '<span class="badge drm" title="ClearKey DRM Protected">DRM</span>' : ''}
@@ -427,6 +428,7 @@
     wireTileBarEvents();
     updateMuteUI();
     updateGlobalBoostUI();
+    try { renderTokenBadges(); } catch (e) { /* token UI not initialised yet */ }
   }
 
   // Draggable Layout Dividers (Side & Top)
@@ -1648,6 +1650,214 @@
     $('#closeSettingsBtn')?.addEventListener('click', closeSettings);
     $('#saveSettingsBtn')?.addEventListener('click', saveSettings);
     $('#resetSettingsBtn')?.addEventListener('click', resetSettings);
+
+    wireTokenManager();
+  }
+
+  // ==========================================================================
+  // Akamai Token Manager (Phase 2: in-app paste, Phase 3: expiry countdowns,
+  // Phase 4: trigger upstream auto-refresh). Backed by /api/tokens on server.js.
+  // ==========================================================================
+  const tokenUi = { list: [], canEdit: false, available: false, parseTimer: null };
+
+  function fmtRemaining(ms) {
+    if (ms == null) return '—';
+    if (ms <= 0) return 'EXPIRED';
+    const m = Math.floor(ms / 60000);
+    const h = Math.floor(m / 60);
+    if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h`;
+    if (h >= 1) return `${h}h ${String(m % 60).padStart(2, '0')}m`;
+    return `${m}m`;
+  }
+
+  function tokenState(t) {
+    if (!t || !t.expiresAt) return 'missing';
+    const ms = Date.parse(t.expiresAt) - Date.now();
+    return ms <= 0 ? 'expired' : ms < 2 * 3600000 ? 'expiring' : 'valid';
+  }
+
+  function fmtPht(iso) {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' PHT';
+  }
+
+  async function fetchTokens() {
+    try {
+      const res = await fetch('/api/tokens', { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      tokenUi.list = data.tokens || [];
+      tokenUi.canEdit = !!data.canEdit;
+      tokenUi.available = true;
+      const btn = $('#tokensBtn');
+      if (btn) btn.hidden = false;
+    } catch (e) {
+      tokenUi.available = false; // Static hosting (Vercel) or older server: hide token UI
+    }
+    renderTokenBadges();
+    if (!$('#tokensModal')?.classList.contains('hidden')) renderTokenList();
+  }
+
+  function renderTokenBadges() {
+    let worst = 'valid';
+    const rank = { valid: 0, expiring: 1, missing: 2, expired: 2 };
+    cams.forEach((cam, i) => {
+      const badge = $(`#token-badge-${i}`);
+      if (!badge) return;
+      const t = tokenUi.list.find(x => x.alias === cam.alias);
+      if (!tokenUi.available || !t) { badge.style.display = 'none'; return; }
+      const st = tokenState(t);
+      const ms = t.expiresAt ? Date.parse(t.expiresAt) - Date.now() : null;
+      badge.className = `badge token tok-${st}`;
+      badge.textContent = st === 'expired' || st === 'missing' ? '🔑 EXPIRED' : `🔑 ${fmtRemaining(ms)}`;
+      badge.title = `Token expires ${fmtPht(t.expiresAt)} · source: ${t.source || '—'}`;
+      badge.style.display = '';
+      if (!isCamHidden(i) && rank[st] > rank[worst]) worst = st;
+    });
+    const dot = $('#tokensDot');
+    if (dot) dot.className = `tok-dot tok-${worst === 'missing' ? 'expired' : worst}`;
+  }
+
+  function renderTokenList() {
+    const list = $('#tokenList');
+    if (!list) return;
+    list.innerHTML = '';
+    cams.forEach((cam) => {
+      const t = tokenUi.list.find(x => x.alias === cam.alias);
+      const st = tokenState(t);
+      const ms = t && t.expiresAt ? Date.parse(t.expiresAt) - Date.now() : null;
+      const auto = t && t.auto && t.auto.lastResult ? ` · auto: ${escapeHtml(t.auto.lastResult)}` : '';
+      const item = document.createElement('div');
+      item.className = `token-item tok-${st}`;
+      item.innerHTML = `
+        <span class="cam">CAM ${escapeHtml(cam.number)}</span>
+        <span class="name">${escapeHtml(cam.name)} <span style="color:var(--dim)">(${escapeHtml(cam.alias)})</span></span>
+        <span class="left">${st === 'missing' ? 'NO TOKEN' : fmtRemaining(ms)}</span>
+        <span class="meta">Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}${auto}</span>
+      `;
+      list.appendChild(item);
+    });
+  }
+
+  function populateTokenAliasSelect() {
+    const sel = $('#tokenAlias');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">Auto-detect from URL</option>' + cams.map(c =>
+      `<option value="${escapeHtml(c.alias)}">CAM ${escapeHtml(c.number)} · ${escapeHtml(c.name)}</option>`).join('');
+  }
+
+  function setTokenMsg(text, kind = '') {
+    const el = $('#tokenMsg');
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'token-msg' + (kind ? ' ' + kind : '');
+  }
+
+  async function previewTokenInput() {
+    const det = $('#tokenDetect');
+    const input = $('#tokenInput').value.trim();
+    if (!input) { det.textContent = 'Waiting for input…'; det.className = 'token-detect'; return; }
+    try {
+      const res = await fetch('/api/tokens/parse', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input, alias: $('#tokenAlias').value || null })
+      });
+      const d = await res.json();
+      if (!d.success) throw new Error(d.error);
+      const cam = cams.find(c => c.alias === d.alias);
+      const ms = d.expiresAt ? Date.parse(d.expiresAt) - Date.now() : null;
+      det.className = 'token-detect ' + (cam && (ms == null || ms > 0) ? 'ok' : 'err');
+      det.textContent = `${cam ? `✓ CAM ${cam.number} · ${cam.name}${d.detected ? ' (auto-detected)' : ''}` : '⚠ Camera not detected — choose one above'}`
+        + ` · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})`
+        + (d.hasKey ? ' · ClearKey included' : '');
+    } catch (e) {
+      det.className = 'token-detect err';
+      det.textContent = '⚠ ' + e.message;
+    }
+  }
+
+  function reloadCamsByAlias(alias) {
+    cams.forEach((c, i) => { if (c.alias === alias && !isCamHidden(i)) loadStream(i); });
+  }
+
+  async function applyToken() {
+    const btn = $('#tokenApplyBtn');
+    const input = $('#tokenInput').value.trim();
+    if (!input) { setTokenMsg('Paste a command, URL, or token first.', 'err'); return; }
+    btn.disabled = true;
+    setTokenMsg('Validating with Akamai…');
+    try {
+      const res = await fetch('/api/tokens', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input, alias: $('#tokenAlias').value || null, force: $('#tokenForce').checked })
+      });
+      const d = await res.json();
+      if (!d.success) throw new Error(d.error);
+      const cam = cams.find(c => c.alias === d.alias);
+      setTokenMsg(`✓ Updated CAM ${cam ? cam.number : d.alias} · valid until ${fmtPht(d.token.expiresAt)}${d.keyChanged ? ' · ClearKey updated' : ''}. Reloading feed…`, 'ok');
+      toast(`🔑 CAM ${cam ? cam.number : d.alias} token updated`);
+      $('#tokenInput').value = '';
+      $('#tokenDetect').textContent = 'Waiting for input…';
+      $('#tokenDetect').className = 'token-detect';
+      reloadCamsByAlias(d.alias);
+      await fetchTokens();
+    } catch (e) {
+      setTokenMsg('✕ ' + e.message, 'err');
+    } finally {
+      btn.disabled = !tokenUi.canEdit;
+    }
+  }
+
+  async function triggerAutoRefresh() {
+    const btn = $('#tokenAutoBtn');
+    btn.disabled = true;
+    setTokenMsg('Asking upstream for fresh tokens…');
+    try {
+      const res = await fetch('/api/tokens/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await res.json();
+      if (!d.success) throw new Error(d.error);
+      const ok = d.results.filter(r => r.ok);
+      ok.forEach(r => reloadCamsByAlias(r.alias));
+      const lines = d.results.map(r => `${r.alias}: ${r.ok ? '✓ refreshed' : (r.message || r.reason || 'no change')}`);
+      setTokenMsg(lines.join('\n'), ok.length ? 'ok' : 'err');
+      await fetchTokens();
+    } catch (e) {
+      setTokenMsg('✕ ' + e.message, 'err');
+    } finally {
+      btn.disabled = !tokenUi.canEdit;
+    }
+  }
+
+  function openTokens() {
+    populateTokenAliasSelect();
+    renderTokenList();
+    setTokenMsg(tokenUi.canEdit ? '' : 'Read-only: token updates are only allowed on the computer running server.js (localhost).', tokenUi.canEdit ? '' : 'err');
+    $('#tokenApplyBtn').disabled = !tokenUi.canEdit;
+    $('#tokenAutoBtn').disabled = !tokenUi.canEdit;
+    $('#tokenInput').disabled = !tokenUi.canEdit;
+    $('#tokensModal').classList.remove('hidden');
+    fetchTokens();
+    if (tokenUi.canEdit) setTimeout(() => $('#tokenInput').focus(), 50);
+  }
+
+  function closeTokens() {
+    $('#tokensModal')?.classList.add('hidden');
+  }
+
+  function wireTokenManager() {
+    $('#tokensBtn')?.addEventListener('click', openTokens);
+    $('#closeTokensBtn')?.addEventListener('click', closeTokens);
+    $('#tokenApplyBtn')?.addEventListener('click', applyToken);
+    $('#tokenAutoBtn')?.addEventListener('click', triggerAutoRefresh);
+    $('#tokensModal')?.addEventListener('click', e => { if (e.target.id === 'tokensModal') closeTokens(); });
+    const onInput = () => { clearTimeout(tokenUi.parseTimer); tokenUi.parseTimer = setTimeout(previewTokenInput, 250); };
+    $('#tokenInput')?.addEventListener('input', onInput);
+    $('#tokenAlias')?.addEventListener('change', onInput);
+    $('#tokenInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) applyToken(); });
+
+    fetchTokens();
+    setInterval(fetchTokens, 60000);       // refresh server state (auto-refresh results)
+    setInterval(renderTokenBadges, 30000); // smooth local countdown
   }
 
   function gatherCurrentSettings() {
@@ -1745,7 +1955,7 @@
   function wireKeyboard() {
     window.addEventListener('keydown', e => {
       if (e.target.matches('input, textarea')) return;
-      if (e.key === 'Escape') { closeSettings(); return; }
+      if (e.key === 'Escape') { closeSettings(); closeTokens(); return; }
       if (/^[1-4]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
 
       const k = e.key.toLowerCase();

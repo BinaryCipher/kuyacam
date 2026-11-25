@@ -15,6 +15,7 @@
 
 const https = require('https');
 const crypto = require('crypto');
+const { TokenManager } = require('./tokens');
 
 const AKAMAI_CHANNELS = {
   all: {
@@ -62,19 +63,20 @@ const ALIAS_MAP = {
   '5': 'ext', 'cam5': 'ext', 'cam-5': 'ext', 'task': 'ext', 'extra': 'ext'
 };
 
+// Seed tokens — only used to create tokens.json on first run. Update tokens from the in-app 🔑 Tokens panel.
+const SEED_PARAMS = {
+  all: "hdntl=exp=1795587278~acl=%2f*~id=b11ac2ef-8885-4c54-a02a-ee86c496466c~data=hdntl~hmac=aadebcb7f10f9f925259b1e94e8eeb122049220b222fa56342e2d8b40f4a701d&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30Extra&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=1f0a40a3-587e-5424-9455-b9676cdda46f&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=b11ac2ef-8885-4c54-a02a-ee86c496466c&title=PBBCollab30Extra&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake",
+  din: "hdntl=exp=1795587278~acl=%2f*~id=b11ac2ef-8885-4c54-a02a-ee86c496466c~data=hdntl~hmac=aadebcb7f10f9f925259b1e94e8eeb122049220b222fa56342e2d8b40f4a701d&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30Extra&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=1f0a40a3-587e-5424-9455-b9676cdda46f&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=b11ac2ef-8885-4c54-a02a-ee86c496466c&title=PBBCollab30Extra&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake",
+  ext: "hdntl=exp=1795579119~acl=%2f*~id=b96e83de-4cd9-48a5-b1a8-3258744db946~data=hdntl~hmac=024189f9fbe9eb0c9e67c54a179fc42100e047b9c2a7fe8ba536f257c884d10b&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30ExtraTask&conparid=c46ccfc3-9017-4e77-a2a5-a5d8b0073754&contentType=Live&content_id=c46ccfc3-9017-4e77-a2a5-a5d8b0073754&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=892435e7-9de6-51ea-90b8-092390c9fa07&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=en&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=G&sid=b96e83de-4cd9-48a5-b1a8-3258744db946&title=PBBCollab30ExtraTask&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2Fc46ccfc3-9017-4e77-a2a5-a5d8b0073754&us_privacy=1---&sentinel=awake",
+  main: "hdntl=exp=1795580250~acl=%2f*~id=8ea490a8-8d37-4230-8cf3-b118adf8bac8~data=hdntl~hmac=28fcc4f61a5544b8b1d49aa777f6da60b4f5fe3b129932830e7e095881d48236&app_bundle=&app_name=iwant&app_store_url=&channel_name=PinoyBigBrotherCollabEdition30LIVE&conparid=54bbba0c-ada2-41ec-ba51-05e6de5e8305&contentType=Live&content_id=54bbba0c-ada2-41ec-ba51-05e6de5e8305&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=882c6094-1ec5-5e6c-8395-0fcccabd4879&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=8ea490a8-8d37-4230-8cf3-b118adf8bac8&title=PinoyBigBrotherCollabEdition30LIVE&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F54bbba0c-ada2-41ec-ba51-05e6de5e8305&us_privacy=1---&sentinel=awake"
+};
+
 class StreamProvider {
   constructor() {
-    // Akamai Edge tokens per channel
-    const cam1Token = "hdntl=exp=1795587278~acl=%2f*~id=b11ac2ef-8885-4c54-a02a-ee86c496466c~data=hdntl~hmac=aadebcb7f10f9f925259b1e94e8eeb122049220b222fa56342e2d8b40f4a701d";
-    const cam4Token = "hdntl=exp=1795580250~acl=%2f*~id=8ea490a8-8d37-4230-8cf3-b118adf8bac8~data=hdntl~hmac=28fcc4f61a5544b8b1d49aa777f6da60b4f5fe3b129932830e7e095881d48236";
-    const cam5Token = "hdntl=exp=1795579119~acl=%2f*~id=b96e83de-4cd9-48a5-b1a8-3258744db946~data=hdntl~hmac=024189f9fbe9eb0c9e67c54a179fc42100e047b9c2a7fe8ba536f257c884d10b";
-
-    this.tokenStore = {
-      all: { token: cam1Token, expiresAt: 1795587278000 },
-      din: { token: cam1Token, expiresAt: 1795587278000 },
-      ext: { token: cam5Token, expiresAt: 1795579119000 },
-      main: { token: cam4Token, expiresAt: 1795580250000 }
-    };
+    // Akamai Edge tokens per channel — persisted in tokens.json (see tokens.js)
+    this.tokens = new TokenManager(AKAMAI_CHANNELS, SEED_PARAMS, (alias, kid, key) => this.setChannelKey(alias, kid, key));
+    this.tokens.onTokenChange = (alias) => this.clearInitCache(alias);
+    this.tokenStore = this.tokens.store;
 
     // In-memory cache for initialization segments (.mp4)
     this.initCache = new Map();
@@ -87,6 +89,22 @@ class StreamProvider {
       maxFreeSockets: 16,
       timeout: 10000
     });
+  }
+
+  /** Swap the AES-128 ClearKey used by the decryption relay for a channel. */
+  setChannelKey(alias, kid, key) {
+    if (!AKAMAI_CHANNELS[alias] || !/^[0-9a-f]{32}$/i.test(key)) return;
+    AKAMAI_CHANNELS[alias].kid = kid.toLowerCase();
+    AKAMAI_CHANNELS[alias].key = key.toLowerCase();
+    CHANNEL_KEYS[alias] = Buffer.from(key, 'hex');
+    this.clearInitCache(alias);
+  }
+
+  clearInitCache(alias) {
+    if (!this.initCache) return;
+    for (const k of [...this.initCache.keys()]) {
+      if (k.startsWith(alias + ':')) this.initCache.delete(k);
+    }
   }
 
   normalizeAlias(raw) {
@@ -108,12 +126,8 @@ class StreamProvider {
     const alias = this.normalizeAlias(rawAlias);
     const channel = AKAMAI_CHANNELS[alias];
 
-    // 1. Try Direct from Akamai first
-    const cam1Params = "hdntl=exp=1795587278~acl=%2f*~id=b11ac2ef-8885-4c54-a02a-ee86c496466c~data=hdntl~hmac=aadebcb7f10f9f925259b1e94e8eeb122049220b222fa56342e2d8b40f4a701d&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30Extra&conparid=09f9149f-acaa-42ca-a18f-5e2735f5de6a&contentType=Live&content_id=09f9149f-acaa-42ca-a18f-5e2735f5de6a&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=1f0a40a3-587e-5424-9455-b9676cdda46f&dnt=0&dur=50400&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=b11ac2ef-8885-4c54-a02a-ee86c496466c&title=PBBCollab30Extra&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F09f9149f-acaa-42ca-a18f-5e2735f5de6a&us_privacy=1---&sentinel=awake";
-    const cam4Params = "hdntl=exp=1795580250~acl=%2f*~id=8ea490a8-8d37-4230-8cf3-b118adf8bac8~data=hdntl~hmac=28fcc4f61a5544b8b1d49aa777f6da60b4f5fe3b129932830e7e095881d48236&app_bundle=&app_name=iwant&app_store_url=&channel_name=PinoyBigBrotherCollabEdition30LIVE&conparid=54bbba0c-ada2-41ec-ba51-05e6de5e8305&contentType=Live&content_id=54bbba0c-ada2-41ec-ba51-05e6de5e8305&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=882c6094-1ec5-5e6c-8395-0fcccabd4879&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=fil&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=PG&sid=8ea490a8-8d37-4230-8cf3-b118adf8bac8&title=PinoyBigBrotherCollabEdition30LIVE&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2F54bbba0c-ada2-41ec-ba51-05e6de5e8305&us_privacy=1---&sentinel=awake";
-    const cam5Params = "hdntl=exp=1795579119~acl=%2f*~id=b96e83de-4cd9-48a5-b1a8-3258744db946~data=hdntl~hmac=024189f9fbe9eb0c9e67c54a179fc42100e047b9c2a7fe8ba536f257c884d10b&app_bundle=&app_name=iwant&app_store_url=&channel_name=PBBCollab30ExtraTask&conparid=c46ccfc3-9017-4e77-a2a5-a5d8b0073754&contentType=Live&content_id=c46ccfc3-9017-4e77-a2a5-a5d8b0073754&content_livestream=1&content_producer_name=ABS-CBN&coppa=0&did=892435e7-9de6-51ea-90b8-092390c9fa07&dnt=0&dur=0&gdpr=0&gdpr_consent=0&genre=Reality&ifa_type=PPID&language=en&lmt=0&network_name=ABS-CBN&pmxd=%7B%7BPOD_MAX_DUR_MILLIS%7D%7D&rating=G&sid=b96e83de-4cd9-48a5-b1a8-3258744db946&title=PBBCollab30ExtraTask&ua=Mozilla%2F5.0%20%28Windows%20NT%2010.0%3B%20Win64%3B%20x64%29%20AppleWebKit%2F537.36%20%28KHTML%2C%20like%20Gecko%29%20Chrome%2F158.0.0.0%20Safari%2F537.36&url=https%3A%2F%2Fwww.iwanttfc.com%2Fcontent%2Fc46ccfc3-9017-4e77-a2a5-a5d8b0073754&us_privacy=1---&sentinel=awake";
-
-    const manifestParams = (alias === 'main') ? cam4Params : ((alias === 'task' || alias === 'ext') ? cam5Params : cam1Params);
+    // 1. Try Direct from Akamai first (params come from the persistent token store)
+    const manifestParams = this.tokens.getParams(alias);
 
     if (channel && channel.baseUrl) {
       try {
@@ -156,10 +170,7 @@ class StreamProvider {
     // Extract Akamai token (hdntl=...) if tokenStore does not already have an unexpired token
     const tokenMatch = xml.match(/(hdntl=[^"&\s]+)/);
     if (tokenMatch && (!this.tokenStore[alias]?.token || Date.now() > this.tokenStore[alias]?.expiresAt)) {
-      this.tokenStore[alias] = {
-        token: tokenMatch[1],
-        expiresAt: Date.now() + 3600000
-      };
+      try { this.tokens.set(alias, tokenMatch[1], 'auto:pbbcollab-fallback'); } catch (_) {}
     }
 
     return this.rewriteManifest(xml, alias, maxQuality, noAudio);

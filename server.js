@@ -134,6 +134,92 @@ async function handleChunk(req, res, parsedUrl) {
   }
 }
 
+/**
+ * Token admin helpers (Phase 2 – 4)
+ * Mutating token routes are restricted to loopback clients unless KUYACAM_TOKEN_ADMIN_LAN=1.
+ */
+function isLoopback(req) {
+  const ip = (req.socket && req.socket.remoteAddress) || '';
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+function canAdminTokens(req) {
+  return isLoopback(req) || process.env.KUYACAM_TOKEN_ADMIN_LAN === '1';
+}
+
+function readJsonBody(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('Body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch (e) { reject(new Error('Invalid JSON body')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  setCorsHeaders(res);
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj, null, 2));
+}
+
+async function handleTokens(req, res, pathname) {
+  const tm = provider.tokens;
+
+  // GET /api/tokens -> expiry status for every channel (read-only, safe for LAN)
+  if (pathname === '/api/tokens' && req.method === 'GET') {
+    return sendJson(res, 200, { success: true, now: new Date().toISOString(), canEdit: canAdminTokens(req), tokens: tm.statusAll() });
+  }
+
+  if (req.method !== 'POST') return sendJson(res, 405, { success: false, error: 'Method not allowed' });
+  if (!canAdminTokens(req)) return sendJson(res, 403, { success: false, error: 'Token updates are only allowed from this computer (localhost)' });
+
+  let body;
+  try { body = await readJsonBody(req); } catch (e) { return sendJson(res, 400, { success: false, error: e.message }); }
+
+  // POST /api/tokens/parse -> preview what a pasted command contains (no changes)
+  if (pathname === '/api/tokens/parse') {
+    try {
+      const p = tm.parse(body.input, body.alias || null);
+      return sendJson(res, 200, {
+        success: true, alias: p.alias, detected: p.detected,
+        expiresAt: p.expiresAt ? new Date(p.expiresAt).toISOString() : null,
+        hasKey: !!(p.kid && p.key), kid: p.kid
+      });
+    } catch (e) {
+      return sendJson(res, 400, { success: false, error: e.message });
+    }
+  }
+
+  // POST /api/tokens -> parse + validate against Akamai + persist + hot-swap
+  if (pathname === '/api/tokens') {
+    try {
+      const alias = body.alias ? provider.normalizeAlias(body.alias) : null;
+      const r = await tm.apply(body.input, { alias, force: !!body.force, source: 'manual' });
+      console.log(`[tokens] Updated ${r.alias} token via UI, valid until ${new Date(r.entry.expiresAt).toISOString()}`);
+      return sendJson(res, 200, { success: true, alias: r.alias, keyChanged: r.keyChanged, validation: r.validation, token: tm.statusOf(r.alias) });
+    } catch (e) {
+      return sendJson(res, 400, { success: false, error: e.message, validation: e.validation || null });
+    }
+  }
+
+  // POST /api/tokens/refresh -> Phase 4 manual trigger of auto-refresh
+  if (pathname === '/api/tokens/refresh') {
+    const alias = body.alias ? provider.normalizeAlias(body.alias) : null;
+    const results = alias ? [await tm.autoRefresh(alias, { force: true })] : await tm.autoRefreshAll({ force: true });
+    return sendJson(res, 200, { success: true, results, tokens: tm.statusAll() });
+  }
+
+  return sendJson(res, 404, { success: false, error: 'Unknown token route' });
+}
+
 const server = http.createServer((req, res) => {
   const parsedUrl = url.parse(req.url, true);
   let pathname = decodeURIComponent(parsedUrl.pathname).replace(/\/+/g, '/');
@@ -150,6 +236,12 @@ const server = http.createServer((req, res) => {
     setCorsHeaders(res);
     res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
     res.end(new Date().toISOString());
+    return;
+  }
+
+  // 1b. Token Manager (/api/tokens, /api/tokens/parse, /api/tokens/refresh)
+  if (pathname === '/api/tokens' || pathname.startsWith('/api/tokens/')) {
+    handleTokens(req, res, pathname).catch(e => sendJson(res, 500, { success: false, error: e.message }));
     return;
   }
 
@@ -288,4 +380,9 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(` 🌐 Open in your browser: http://localhost:${PORT}`);
   console.log(` ⚡ Direct CDN Chunks: absp-live.akamaized.net`);
   console.log('='.repeat(55));
+  provider.tokens.statusAll().forEach(t => {
+    console.log(` 🔑 ${t.alias.padEnd(5)} ${t.status.padEnd(9)} expires ${t.expiresAt || '—'} (${t.source || 'none'})`);
+  });
+  // Phase 4: background token auto-refresh (pbbcollab upstream, on-air hours only)
+  provider.tokens.startAuto();
 });

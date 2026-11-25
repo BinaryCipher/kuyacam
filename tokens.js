@@ -1,0 +1,310 @@
+/**
+ * Kuya Cam · Akamai Token Manager
+ *
+ * Phase 1: Persistent token store (tokens.json) — survives restarts, no code edits needed.
+ * Phase 2: Parse pasted N_m3u8DL-RE commands / Akamai manifest URLs / raw hdntl tokens.
+ * Phase 3: Expiry status reporting (valid / expiring / expired) for UI countdowns.
+ * Phase 4: Background auto-refresh from the pbbcollab.com upstream manifest
+ *          (works only while the upstream is on-air, 12:00 NN – 6:00 PM PHT).
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const TOKENS_FILE = process.env.KUYACAM_TOKENS_FILE || path.join(__dirname, 'tokens.json');
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+const AKAMAI_HEADERS = { 'User-Agent': UA, 'Referer': 'https://www.iwanttfc.com/', 'Origin': 'https://www.iwanttfc.com' };
+
+const EXPIRING_MS = 2 * 60 * 60 * 1000;      // < 2h left => "expiring"
+const AUTO_CHECK_MS = 5 * 60 * 1000;         // scheduler tick
+const AUTO_RETRY_MS = 10 * 60 * 1000;        // min gap between auto attempts per channel
+
+function parseExp(str) {
+  const m = String(str || '').match(/exp=(\d{9,})/);
+  return m ? Number(m[1]) * 1000 : null;
+}
+
+function extractHdntl(str) {
+  const m = String(str || '').match(/hdntl=[^&\s'"<]+/);
+  return m ? m[0] : null;
+}
+
+class TokenManager {
+  /**
+   * @param {object} channels AKAMAI_CHANNELS map (alias -> { name, baseUrl, kid, key })
+   * @param {object} seeds    alias -> full query-string params used when tokens.json is absent
+   * @param {function} onKeyChange (alias, kid, key) => void
+   */
+  constructor(channels, seeds = {}, onKeyChange = () => {}) {
+    this.channels = channels;
+    this.onKeyChange = onKeyChange;
+    this.onTokenChange = () => {};
+    this.store = {};      // alias -> { token, params, expiresAt, updatedAt, source }
+    this.auto = {};       // alias -> { lastAttempt, lastResult, lastSuccess }
+    this.timer = null;
+
+    const saved = this.load();
+    for (const alias of Object.keys(channels)) {
+      const entry = saved?.tokens?.[alias];
+      if (entry && entry.token) {
+        this.store[alias] = entry;
+      } else if (seeds[alias]) {
+        this.store[alias] = this.makeEntry(seeds[alias], 'seed');
+      }
+      this.auto[alias] = { lastAttempt: 0, lastResult: null, lastSuccess: null };
+    }
+    // Re-apply any ClearKey overrides persisted from earlier pastes
+    if (saved?.keys) {
+      for (const [alias, k] of Object.entries(saved.keys)) {
+        if (channels[alias] && k.kid && k.key) this.onKeyChange(alias, k.kid, k.key);
+      }
+    }
+    this.keys = saved?.keys || {};
+    if (!saved) this.save();
+  }
+
+  // ---------- Phase 1: persistence ----------
+  load() {
+    try {
+      return JSON.parse(fs.readFileSync(TOKENS_FILE, 'utf8'));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  save() {
+    const data = { updatedAt: new Date().toISOString(), tokens: this.store, keys: this.keys || {} };
+    try {
+      fs.writeFileSync(TOKENS_FILE + '.tmp', JSON.stringify(data, null, 2));
+      fs.renameSync(TOKENS_FILE + '.tmp', TOKENS_FILE);
+    } catch (e) {
+      console.error('[tokens] Failed to persist tokens.json:', e.message);
+    }
+  }
+
+  makeEntry(params, source) {
+    const token = extractHdntl(params);
+    return {
+      token,
+      params: params.startsWith('hdntl=') || params.includes('&') ? params : token,
+      expiresAt: parseExp(token) || (Date.now() + 3600000),
+      updatedAt: Date.now(),
+      source
+    };
+  }
+
+  get(alias) { return this.store[alias] || null; }
+
+  getParams(alias) {
+    const e = this.store[alias];
+    return e ? (e.params || e.token) : null;
+  }
+
+  set(alias, params, source) {
+    const entry = this.makeEntry(params, source);
+    if (!entry.token) throw new Error('No hdntl token found');
+    this.store[alias] = entry;
+    this.save();
+    this.onTokenChange(alias);
+    return entry;
+  }
+
+  // ---------- Phase 2: input parsing ----------
+  aliasFromUrl(u) {
+    for (const [alias, ch] of Object.entries(this.channels)) {
+      const slug = new URL(ch.baseUrl).pathname.replace(/\/+$/, '');
+      if (u.pathname.replace(/\/manifest\.mpd$/i, '').replace(/\/+$/, '') === slug) return alias;
+    }
+    return null;
+  }
+
+  /**
+   * Accepts: full N_m3u8DL-RE command, Akamai manifest URL, a bare query string, or a bare hdntl token.
+   * Returns { alias, params, token, expiresAt, kid, key } (alias may be null if undetectable).
+   */
+  parse(input, aliasHint = null) {
+    const text = String(input || '').trim();
+    if (!text) throw new Error('Nothing to parse — paste a command, URL, or hdntl token');
+
+    let alias = null;
+    let params = null;
+
+    const urlMatch = text.match(/https?:\/\/[^\s'"]+/);
+    if (urlMatch) {
+      const u = new URL(urlMatch[0]);
+      alias = this.aliasFromUrl(u);
+      params = u.search.replace(/^\?/, '');
+      if (!alias && !aliasHint) {
+        throw new Error(`Unknown Akamai channel path: ${u.pathname}`);
+      }
+    } else {
+      const qs = text.match(/hdntl=[^\s'"]+/);
+      if (qs) params = qs[0];
+    }
+
+    const token = extractHdntl(params);
+    if (!token) throw new Error('No hdntl=... token found in the pasted text');
+
+    const keyMatch = text.match(/--key\s+['"]?([0-9a-f]{32}):([0-9a-f]{32})/i);
+    return {
+      alias: alias || aliasHint || null,
+      detected: !!alias,
+      params,
+      token,
+      expiresAt: parseExp(token),
+      kid: keyMatch ? keyMatch[1].toLowerCase() : null,
+      key: keyMatch ? keyMatch[2].toLowerCase() : null
+    };
+  }
+
+  async validate(alias, params) {
+    const ch = this.channels[alias];
+    if (!ch) return { ok: false, status: 0, message: `Unknown channel: ${alias}` };
+    try {
+      const res = await fetch(`${ch.baseUrl}manifest.mpd?${params}`, {
+        headers: AKAMAI_HEADERS,
+        signal: AbortSignal.timeout(8000)
+      });
+      const body = await res.text();
+      const isMpd = body.includes('<MPD');
+      return { ok: res.ok && isMpd, status: res.status, message: res.ok ? (isMpd ? 'Manifest OK' : 'Response is not an MPD') : `Akamai HTTP ${res.status}` };
+    } catch (e) {
+      return { ok: false, status: 0, message: e.message };
+    }
+  }
+
+  /** Parse + validate + persist. */
+  async apply(input, { alias: aliasHint = null, force = false, source = 'manual' } = {}) {
+    const parsed = this.parse(input, aliasHint);
+    const alias = parsed.alias;
+    if (!alias || !this.channels[alias]) throw new Error('Could not determine which camera this token is for — choose one');
+    if (parsed.expiresAt && parsed.expiresAt < Date.now()) {
+      throw new Error(`Token already expired at ${new Date(parsed.expiresAt).toISOString()}`);
+    }
+
+    const check = await this.validate(alias, parsed.params);
+    if (!check.ok && !force) {
+      const err = new Error(`Akamai rejected this token (${check.message})`);
+      err.validation = check;
+      throw err;
+    }
+
+    let keyChanged = false;
+    if (parsed.kid && parsed.key) {
+      const ch = this.channels[alias];
+      if (ch.kid !== parsed.kid || ch.key !== parsed.key) {
+        this.keys[alias] = { kid: parsed.kid, key: parsed.key };
+        this.onKeyChange(alias, parsed.kid, parsed.key);
+        keyChanged = true;
+      }
+    }
+
+    const entry = this.set(alias, parsed.params, source);
+    return { alias, entry, validation: check, keyChanged };
+  }
+
+  // ---------- Phase 3: status ----------
+  statusOf(alias) {
+    const e = this.store[alias];
+    const ch = this.channels[alias];
+    const now = Date.now();
+    const remainingMs = e ? e.expiresAt - now : null;
+    let status = 'missing';
+    if (e) status = remainingMs <= 0 ? 'expired' : remainingMs < EXPIRING_MS ? 'expiring' : 'valid';
+    const sid = e?.token?.match(/id=([0-9a-f-]+)/);
+    return {
+      alias,
+      name: ch?.name,
+      endpoint: ch?.baseUrl,
+      status,
+      expiresAt: e ? new Date(e.expiresAt).toISOString() : null,
+      remainingMs,
+      updatedAt: e?.updatedAt ? new Date(e.updatedAt).toISOString() : null,
+      source: e?.source || null,
+      sessionId: sid ? sid[1] : null,
+      auto: {
+        lastAttempt: this.auto[alias]?.lastAttempt ? new Date(this.auto[alias].lastAttempt).toISOString() : null,
+        lastResult: this.auto[alias]?.lastResult || null,
+        lastSuccess: this.auto[alias]?.lastSuccess ? new Date(this.auto[alias].lastSuccess).toISOString() : null
+      }
+    };
+  }
+
+  statusAll() {
+    return Object.keys(this.channels).map(a => this.statusOf(a));
+  }
+
+  // ---------- Phase 4: background auto-refresh ----------
+  async autoRefresh(alias, { force = false } = {}) {
+    const st = this.auto[alias] || (this.auto[alias] = {});
+    const e = this.store[alias];
+    const remaining = e ? e.expiresAt - Date.now() : -1;
+
+    if (!force) {
+      if (remaining > EXPIRING_MS) return { alias, skipped: true, reason: 'token still valid' };
+      if (Date.now() - (st.lastAttempt || 0) < AUTO_RETRY_MS) return { alias, skipped: true, reason: 'retry backoff' };
+    }
+    st.lastAttempt = Date.now();
+
+    try {
+      const res = await fetch(`https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=s1`, {
+        headers: { 'User-Agent': UA, 'Referer': 'https://pbbcollab.com/live' },
+        signal: AbortSignal.timeout(8000)
+      });
+      const body = await res.text();
+
+      if (!res.ok) {
+        let msg = `upstream HTTP ${res.status}`;
+        try {
+          const j = JSON.parse(body);
+          if (j.offAir) msg = 'upstream off-air (cams air 12:00 NN – 6:00 PM PHT)';
+          else if (j.message) msg = j.message;
+        } catch (_) {}
+        st.lastResult = msg;
+        return { alias, ok: false, message: msg };
+      }
+
+      const token = extractHdntl(body);
+      if (!token) {
+        st.lastResult = 'upstream manifest contained no hdntl token';
+        return { alias, ok: false, message: st.lastResult };
+      }
+      const exp = parseExp(token);
+      if (e && exp && exp <= e.expiresAt && remaining > 0) {
+        st.lastResult = 'upstream token is not newer than current';
+        return { alias, ok: false, message: st.lastResult };
+      }
+
+      const check = await this.validate(alias, token);
+      if (!check.ok) {
+        st.lastResult = `upstream token rejected by Akamai (${check.message})`;
+        return { alias, ok: false, message: st.lastResult };
+      }
+
+      this.set(alias, token, 'auto:pbbcollab');
+      st.lastResult = 'refreshed';
+      st.lastSuccess = Date.now();
+      console.log(`[tokens] Auto-refreshed ${alias} token, valid until ${new Date(exp).toISOString()}`);
+      return { alias, ok: true, expiresAt: exp ? new Date(exp).toISOString() : null };
+    } catch (err) {
+      st.lastResult = `error: ${err.message}`;
+      return { alias, ok: false, message: st.lastResult };
+    }
+  }
+
+  async autoRefreshAll(opts = {}) {
+    const out = [];
+    for (const alias of Object.keys(this.channels)) out.push(await this.autoRefresh(alias, opts));
+    return out;
+  }
+
+  startAuto() {
+    if (this.timer) return;
+    const tick = () => this.autoRefreshAll().catch(e => console.error('[tokens] auto tick failed:', e.message));
+    setTimeout(tick, 5000);
+    this.timer = setInterval(tick, AUTO_CHECK_MS);
+    if (this.timer.unref) this.timer.unref();
+  }
+}
+
+module.exports = { TokenManager, parseExp, extractHdntl };

@@ -5,6 +5,10 @@
 .dev.vars
 config.json
 
+# Live Akamai tokens (managed from the in-app 🔑 Tokens panel)
+tokens.json
+tokens.json.tmp
+
 # Platform local state
 .vercel/
 .wrangler/
