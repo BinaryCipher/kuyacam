@@ -201,10 +201,22 @@ async function handleTokens(req, res, pathname) {
   // POST /api/tokens -> parse + validate against Akamai + persist + hot-swap
   if (pathname === '/api/tokens') {
     try {
-      const alias = body.alias ? provider.normalizeAlias(body.alias) : null;
-      const r = await tm.apply(body.input, { alias, force: !!body.force, source: 'manual' });
-      console.log(`[tokens] Updated ${r.alias} token via UI, valid until ${new Date(r.entry.expiresAt).toISOString()}`);
-      return sendJson(res, 200, { success: true, alias: r.alias, keyChanged: r.keyChanged, validation: r.validation, token: tm.statusOf(r.alias) });
+      const applyAll = body.applyAll === true || body.alias === '*';
+      const alias = (!applyAll && body.alias) ? provider.normalizeAlias(body.alias) : null;
+      const r = await tm.apply(body.input, { alias, applyAll, force: !!body.force, source: 'manual' });
+      const targetLabel = r.applyAll ? `ALL (${r.updatedAliases.join(',')})` : r.alias;
+      console.log(`[tokens] Updated ${targetLabel} token via UI, valid until ${new Date(r.entry.expiresAt).toISOString()}`);
+      return sendJson(res, 200, {
+        success: true,
+        alias: r.alias,
+        applyAll: r.applyAll,
+        updatedAliases: r.updatedAliases,
+        keyChanged: r.keyChanged,
+        keyAlias: r.keyAlias,
+        validation: r.validation,
+        token: tm.statusOf(r.alias),
+        tokens: tm.statusAll()
+      });
     } catch (e) {
       return sendJson(res, 400, { success: false, error: e.message, validation: e.validation || null });
     }

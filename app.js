@@ -1742,8 +1742,10 @@
   function populateTokenAliasSelect() {
     const sel = $('#tokenAlias');
     if (!sel) return;
-    sel.innerHTML = '<option value="">Auto-detect from URL</option>' + cams.map(c =>
-      `<option value="${escapeHtml(c.alias)}">CAM ${escapeHtml(c.number)} · ${escapeHtml(c.name)}</option>`).join('');
+    sel.innerHTML = '<option value="*">All Cameras (Recommended · shared token)</option>' +
+      '<option value="">Single camera (auto-detect from URL)</option>' +
+      cams.map(c =>
+        `<option value="${escapeHtml(c.alias)}">CAM ${escapeHtml(c.number)} · ${escapeHtml(c.name)} only</option>`).join('');
   }
 
   function setTokenMsg(text, kind = '') {
@@ -1758,18 +1760,29 @@
     const input = $('#tokenInput').value.trim();
     if (!input) { det.textContent = 'Waiting for input…'; det.className = 'token-detect'; return; }
     try {
+      const selVal = $('#tokenAlias').value;
+      const isAll = selVal === '*';
       const res = await fetch('/api/tokens/parse', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input, alias: $('#tokenAlias').value || null })
+        body: JSON.stringify({ input, alias: selVal || null })
       });
       const d = await res.json();
       if (!d.success) throw new Error(d.error);
       const cam = cams.find(c => c.alias === d.alias);
       const ms = d.expiresAt ? Date.parse(d.expiresAt) - Date.now() : null;
-      det.className = 'token-detect ' + (cam && (ms == null || ms > 0) ? 'ok' : 'err');
-      det.textContent = `${cam ? `✓ CAM ${cam.number} · ${cam.name}${d.detected ? ' (auto-detected)' : ''}` : '⚠ Camera not detected — choose one above'}`
-        + ` · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})`
-        + (d.hasKey ? ' · ClearKey included' : '');
+      const validTime = ms == null || ms > 0;
+      if (isAll) {
+        det.className = 'token-detect ' + (validTime ? 'ok' : 'err');
+        const keyNote = d.hasKey
+          ? (cam && d.detected ? ` · ClearKey scoped to CAM ${cam.number}` : ' · ClearKey ignored (no single cam URL)')
+          : '';
+        det.textContent = `✓ Will update ALL ${cams.length} cameras · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})${keyNote}`;
+      } else {
+        det.className = 'token-detect ' + (cam && validTime ? 'ok' : 'err');
+        det.textContent = `${cam ? `✓ CAM ${cam.number} · ${cam.name}${d.detected ? ' (auto-detected)' : ''}` : '⚠ Camera not detected — choose one above'}`
+          + ` · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})`
+          + (d.hasKey ? ' · ClearKey included' : '');
+      }
     } catch (e) {
       det.className = 'token-detect err';
       det.textContent = '⚠ ' + e.message;
@@ -1787,19 +1800,34 @@
     btn.disabled = true;
     setTokenMsg('Validating with Akamai…');
     try {
+      const selVal = $('#tokenAlias').value;
+      const applyAll = selVal === '*';
       const res = await fetch('/api/tokens', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input, alias: $('#tokenAlias').value || null, force: $('#tokenForce').checked })
+        body: JSON.stringify({
+          input,
+          alias: applyAll ? '*' : (selVal || null),
+          applyAll,
+          force: $('#tokenForce').checked
+        })
       });
       const d = await res.json();
       if (!d.success) throw new Error(d.error);
       const cam = cams.find(c => c.alias === d.alias);
-      setTokenMsg(`✓ Updated CAM ${cam ? cam.number : d.alias} · valid until ${fmtPht(d.token.expiresAt)}${d.keyChanged ? ' · ClearKey updated' : ''}. Reloading feed…`, 'ok');
-      toast(`🔑 CAM ${cam ? cam.number : d.alias} token updated`);
+      const updatedList = Array.isArray(d.updatedAliases) && d.updatedAliases.length ? d.updatedAliases : [d.alias];
+      const keyCam = d.keyAlias ? cams.find(c => c.alias === d.keyAlias) : null;
+      const keyNote = d.keyChanged ? ` · ClearKey updated (${keyCam ? `CAM ${keyCam.number}` : d.keyAlias})` : '';
+      if (d.applyAll) {
+        setTokenMsg(`✓ Updated ALL ${updatedList.length} cameras · valid until ${fmtPht(d.token.expiresAt)}${keyNote}. Reloading feeds…`, 'ok');
+        toast(`🔑 All ${updatedList.length} camera tokens updated`);
+      } else {
+        setTokenMsg(`✓ Updated CAM ${cam ? cam.number : d.alias} · valid until ${fmtPht(d.token.expiresAt)}${keyNote}. Reloading feed…`, 'ok');
+        toast(`🔑 CAM ${cam ? cam.number : d.alias} token updated`);
+      }
       $('#tokenInput').value = '';
       $('#tokenDetect').textContent = 'Waiting for input…';
       $('#tokenDetect').className = 'token-detect';
-      reloadCamsByAlias(d.alias);
+      updatedList.forEach(a => reloadCamsByAlias(a));
       await fetchTokens();
     } catch (e) {
       setTokenMsg('✕ ' + e.message, 'err');

@@ -146,8 +146,9 @@ class TokenManager {
     if (!token) throw new Error('No hdntl=... token found in the pasted text');
 
     const keyMatch = text.match(/--key\s+['"]?([0-9a-f]{32}):([0-9a-f]{32})/i);
+    const resolvedAlias = alias || (aliasHint && aliasHint !== '*' ? aliasHint : null);
     return {
-      alias: alias || aliasHint || null,
+      alias: resolvedAlias,
       detected: !!alias,
       params,
       token,
@@ -173,34 +174,50 @@ class TokenManager {
     }
   }
 
-  /** Parse + validate + persist. */
-  async apply(input, { alias: aliasHint = null, force = false, source = 'manual' } = {}) {
-    const parsed = this.parse(input, aliasHint);
-    const alias = parsed.alias;
-    if (!alias || !this.channels[alias]) throw new Error('Could not determine which camera this token is for — choose one');
+  /** Parse + validate + persist. When applyAll is true (or alias === '*'), applies the wildcard Akamai token to every camera while scoping any ClearKey strictly to the detected camera. */
+  async apply(input, { alias: aliasHint = null, applyAll = false, force = false, source = 'manual' } = {}) {
+    const isAll = applyAll || aliasHint === '*';
+    const parsed = this.parse(input, isAll ? '*' : aliasHint);
+    const validateAlias = parsed.alias || (isAll ? Object.keys(this.channels)[0] : null);
+    if (!validateAlias || !this.channels[validateAlias]) {
+      throw new Error('Could not determine which camera this token is for — choose one');
+    }
     if (parsed.expiresAt && parsed.expiresAt < Date.now()) {
       throw new Error(`Token already expired at ${new Date(parsed.expiresAt).toISOString()}`);
     }
 
-    const check = await this.validate(alias, parsed.params);
+    const check = await this.validate(validateAlias, parsed.params);
     if (!check.ok && !force) {
       const err = new Error(`Akamai rejected this token (${check.message})`);
       err.validation = check;
       throw err;
     }
 
+    // Scope ClearKey updates strictly to the specific camera it belongs to
     let keyChanged = false;
-    if (parsed.kid && parsed.key) {
-      const ch = this.channels[alias];
+    let keyAlias = null;
+    const keyTarget = isAll ? (parsed.detected ? parsed.alias : null) : validateAlias;
+    if (parsed.kid && parsed.key && keyTarget && this.channels[keyTarget]) {
+      const ch = this.channels[keyTarget];
       if (ch.kid !== parsed.kid || ch.key !== parsed.key) {
-        this.keys[alias] = { kid: parsed.kid, key: parsed.key };
-        this.onKeyChange(alias, parsed.kid, parsed.key);
+        this.keys[keyTarget] = { kid: parsed.kid, key: parsed.key };
+        this.onKeyChange(keyTarget, parsed.kid, parsed.key);
         keyChanged = true;
+        keyAlias = keyTarget;
       }
     }
 
-    const entry = this.set(alias, parsed.params, source);
-    return { alias, entry, validation: check, keyChanged };
+    const updatedAliases = isAll ? Object.keys(this.channels) : [validateAlias];
+    const entry = this.makeEntry(parsed.params, source);
+    if (!entry.token) throw new Error('No hdntl token found');
+    for (const a of updatedAliases) {
+      this.store[a] = { ...entry };
+    }
+    this.save();
+    for (const a of updatedAliases) {
+      this.onTokenChange(a);
+    }
+    return { alias: validateAlias, updatedAliases, applyAll: isAll, entry, validation: check, keyChanged, keyAlias };
   }
 
   // ---------- Phase 3: status ----------
