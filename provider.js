@@ -45,6 +45,13 @@ const AKAMAI_CHANNELS = {
     baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pinoybigbrothercollabedition30live/",
     kid: "1044e7ece2d741bcafe80d8613da104f",
     key: "f5e17f169ff05ea40c5d3f065f523942"
+  },
+  all30: {
+    name: "PBB All Access 3.0",
+    alias: "all30",
+    baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pbbcollab30allaccesslivestream/",
+    kid: "b75e0a8315d0499b834c00a3d5b91935",
+    key: "39876c3c4f32a11dee56078febbb67dd"
   }
 };
 
@@ -52,7 +59,8 @@ const CHANNEL_KEYS = {
   all: Buffer.from(AKAMAI_CHANNELS.all.key, 'hex'),
   din: Buffer.from(AKAMAI_CHANNELS.din.key, 'hex'),
   ext: Buffer.from(AKAMAI_CHANNELS.ext.key, 'hex'),
-  main: Buffer.from(AKAMAI_CHANNELS.main.key, 'hex')
+  main: Buffer.from(AKAMAI_CHANNELS.main.key, 'hex'),
+  all30: Buffer.from(AKAMAI_CHANNELS.all30.key, 'hex')
 };
 
 const ALIAS_MAP = {
@@ -60,7 +68,7 @@ const ALIAS_MAP = {
   '2': 'din', 'cam2': 'din', 'cam-2': 'din', 'din': 'din', 'dining': 'din',
   '3': 'ext', 'cam3': 'ext', 'cam-3': 'ext', 'ext': 'ext',
   '4': 'main', 'cam4': 'main', 'cam-4': 'main', 'main': 'main',
-  '5': 'ext', 'cam5': 'ext', 'cam-5': 'ext', 'task': 'ext', 'extra': 'ext'
+  '5': 'all30', 'cam5': 'all30', 'cam-5': 'all30', 'all30': 'all30', 'extra': 'all30'
 };
 
 // Seed tokens — only used to create tokens.json on first run. Update tokens from the in-app 🔑 Tokens panel.

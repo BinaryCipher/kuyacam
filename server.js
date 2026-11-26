@@ -284,6 +284,11 @@ const server = http.createServer((req, res) => {
           id: "cam-4", index: 3, number: "04", name: "MAIN LIVE", description: "24/7 House Broadcast",
           alias: "main", url: "/manifest/main.mpd", status: "LIVE",
           kid: "1044e7ece2d741bcafe80d8613da104f", key: "f5e17f169ff05ea40c5d3f065f523942"
+        },
+        {
+          id: "cam-5", index: 4, number: "05", name: "ALL ACCESS 3.0", description: "All Access 3.0 Stream",
+          alias: "all30", url: "/manifest/all30.mpd", status: "LIVE",
+          kid: "b75e0a8315d0499b834c00a3d5b91935", key: "39876c3c4f32a11dee56078febbb67dd"
         }
       ]
     }));
@@ -335,6 +340,16 @@ const server = http.createServer((req, res) => {
         manifestUrl: "/manifest/main.mpd",
         description: "24/7 House Broadcast",
         tokenExpiresAt: provider.tokenStore.main ? new Date(provider.tokenStore.main.expiresAt).toISOString() : null
+      },
+      {
+        number: "05",
+        id: "cam-5",
+        name: "ALL ACCESS 3.0",
+        alias: "all30",
+        status: (provider.tokenStore.all30 && Date.now() < provider.tokenStore.all30.expiresAt) ? "LIVE" : "TOKEN_EXPIRED",
+        manifestUrl: "/manifest/all30.mpd",
+        description: "All Access 3.0 Stream",
+        tokenExpiresAt: provider.tokenStore.all30 ? new Date(provider.tokenStore.all30.expiresAt).toISOString() : null
       }
     ];
 

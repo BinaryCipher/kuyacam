@@ -44,12 +44,24 @@ class TokenManager {
     this.timer = null;
 
     const saved = this.load();
+    // Pick the newest saved token to share with any newly added channel
+    const newestSaved = saved?.tokens
+      ? Object.values(saved.tokens)
+          .filter(e => e && e.token)
+          .sort((a, b) => (b.expiresAt || 0) - (a.expiresAt || 0))[0] || null
+      : null;
+
+    let dirty = !saved;
     for (const alias of Object.keys(channels)) {
       const entry = saved?.tokens?.[alias];
       if (entry && entry.token) {
         this.store[alias] = entry;
+      } else if (newestSaved) {
+        this.store[alias] = { ...newestSaved, source: newestSaved.source || 'shared' };
+        dirty = true;
       } else if (seeds[alias]) {
         this.store[alias] = this.makeEntry(seeds[alias], 'seed');
+        dirty = true;
       }
       this.auto[alias] = { lastAttempt: 0, lastResult: null, lastSuccess: null };
     }
@@ -60,7 +72,7 @@ class TokenManager {
       }
     }
     this.keys = saved?.keys || {};
-    if (!saved) this.save();
+    if (dirty) this.save();
   }
 
   // ---------- Phase 1: persistence ----------

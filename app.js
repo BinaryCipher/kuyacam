@@ -241,7 +241,7 @@
 
   // Resolve stream URL for camera and active server (s1 - s4)
   function resolveStreamUrl(rawUrl, index) {
-    const aliases = ['all', 'din', 'ext', 'main'];
+    const aliases = ['all', 'din', 'ext', 'main', 'all30'];
     const alias = (cams[index] && cams[index].alias) || aliases[index] || 'all';
     let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
     if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1 || streamUrl.indexOf('akamaized.net') !== -1) {
@@ -1984,7 +1984,7 @@
     window.addEventListener('keydown', e => {
       if (e.target.matches('input, textarea')) return;
       if (e.key === 'Escape') { closeSettings(); closeTokens(); return; }
-      if (/^[1-4]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
+      if (/^[1-5]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
 
       const k = e.key.toLowerCase();
       if (k === 'f') {

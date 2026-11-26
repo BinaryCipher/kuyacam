@@ -47,6 +47,17 @@ const DEFAULT_CAMS = [
     url: "/manifest/main.mpd",
     kid: "1044e7ece2d741bcafe80d8613da104f",
     key: "f5e17f169ff05ea40c5d3f065f523942"
+  },
+  {
+    id: "cam-5",
+    index: 4,
+    number: "05",
+    name: "ALL ACCESS 3.0",
+    description: "All Access 3.0 Stream",
+    alias: "all30",
+    url: "/manifest/all30.mpd",
+    kid: "b75e0a8315d0499b834c00a3d5b91935",
+    key: "39876c3c4f32a11dee56078febbb67dd"
   }
 ];
 
