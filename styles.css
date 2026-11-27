@@ -249,10 +249,16 @@ header.show-header {
   grid-template-columns: 1fr 1fr;
   grid-template-rows: 1fr 1fr;
 }
-#grid.layout-grid.vis-5,
-#grid.layout-grid.cams-5 {
-  grid-template-columns: repeat(3, 1fr);
+#grid.layout-grid.vis-5 {
+  grid-template-columns: repeat(6, 1fr);
   grid-template-rows: 1fr 1fr;
+}
+#grid.layout-grid.vis-5 .tile:not(.hidden-tile) {
+  grid-column: span 2;
+}
+#grid.layout-grid.vis-5 .tile:not(.hidden-tile):nth-of-type(1),
+#grid.layout-grid.vis-5 .tile:not(.hidden-tile):nth-of-type(2) {
+  grid-column: span 3;
 }
 
 #grid.layout-top {
@@ -276,8 +282,7 @@ header.show-header {
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: var(--top-ratio, 72%) 6px 1fr;
 }
-#grid.layout-top.vis-5,
-#grid.layout-top.cams-5 {
+#grid.layout-top.vis-5 {
   grid-template-columns: repeat(4, 1fr);
   grid-template-rows: var(--top-ratio) 6px 1fr;
 }
@@ -311,8 +316,7 @@ header.show-header {
   grid-template-columns: var(--side-ratio, 75%) 6px 1fr;
   grid-template-rows: repeat(3, 1fr);
 }
-#grid.layout-side.vis-5,
-#grid.layout-side.cams-5 {
+#grid.layout-side.vis-5 {
   grid-template-columns: var(--side-ratio) 6px 1fr;
   grid-template-rows: repeat(4, 1fr);
 }
@@ -327,6 +331,9 @@ header.show-header {
 #grid.layout-duo {
   grid-template-columns: 1fr 1fr;
   grid-template-rows: 1fr;
+}
+#grid.layout-duo.vis-1 {
+  grid-template-columns: 1fr;
 }
 
 #grid.layout-single {
@@ -1018,7 +1025,11 @@ body.is-prod #settingsModal {
     grid-template-rows: auto auto;
     align-content: start;
   }
-  #grid[class*="layout-"].hide-cam4:not(.layout-single) { grid-template-columns: repeat(2, 1fr); }
+  #grid[class*="layout-"].vis-1:not(.layout-single) { grid-template-columns: 1fr; grid-template-rows: auto; }
+  #grid[class*="layout-"].vis-2:not(.layout-single) { grid-template-columns: 1fr; }
+  #grid[class*="layout-"].vis-3:not(.layout-single) { grid-template-columns: repeat(2, 1fr); }
+  #grid[class*="layout-"].vis-4:not(.layout-single) { grid-template-columns: repeat(3, 1fr); }
+  #grid[class*="layout-"].vis-5:not(.layout-single) { grid-template-columns: repeat(4, 1fr); }
   #grid[class*="layout-"]:not(.layout-single) .tile { aspect-ratio: 16 / 9; grid-column: auto !important; grid-row: 2 !important; display: flex !important; }
   #grid[class*="layout-"]:not(.layout-single) .tile.main { grid-column: 1 / -1 !important; grid-row: 1 !important; }
   #grid[class*="layout-"]:not(.layout-single) .tile.hidden-tile { display: none !important; }
