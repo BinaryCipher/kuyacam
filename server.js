@@ -289,6 +289,11 @@ const server = http.createServer((req, res) => {
           id: "cam-5", index: 4, number: "05", name: "ALL ACCESS 3.0", description: "All Access 3.0 Stream",
           alias: "all30", url: "/manifest/all30.mpd", status: "LIVE",
           kid: "b75e0a8315d0499b834c00a3d5b91935", key: "39876c3c4f32a11dee56078febbb67dd"
+        },
+        {
+          id: "cam-6", index: 5, number: "06", name: "HOUSE TALK", description: "PBB House Talk Live",
+          alias: "talk", url: "/manifest/talk.mpd", status: "LIVE",
+          kid: "b75e0a8315d0499b834c00a3d5b91935", key: "39876c3c4f32a11dee56078febbb67dd"
         }
       ]
     }));
@@ -350,6 +355,16 @@ const server = http.createServer((req, res) => {
         manifestUrl: "/manifest/all30.mpd",
         description: "All Access 3.0 Stream",
         tokenExpiresAt: provider.tokenStore.all30 ? new Date(provider.tokenStore.all30.expiresAt).toISOString() : null
+      },
+      {
+        number: "06",
+        id: "cam-6",
+        name: "HOUSE TALK",
+        alias: "talk",
+        status: "LIVE",
+        manifestUrl: "/manifest/talk.mpd",
+        description: "PBB House Talk Live",
+        note: "Open Akamai stream (no expiring token required)"
       }
     ];
 

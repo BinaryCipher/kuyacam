@@ -234,8 +234,23 @@ class TokenManager {
 
   // ---------- Phase 3: status ----------
   statusOf(alias) {
-    const e = this.store[alias];
     const ch = this.channels[alias];
+    if (ch?.noToken) {
+      return {
+        alias,
+        name: ch.name,
+        endpoint: ch.baseUrl,
+        noToken: true,
+        status: 'valid',
+        expiresAt: null,
+        remainingMs: null,
+        updatedAt: null,
+        source: 'open (no token needed)',
+        sessionId: null,
+        auto: { lastAttempt: null, lastResult: null, lastSuccess: null }
+      };
+    }
+    const e = this.store[alias];
     const now = Date.now();
     const remainingMs = e ? e.expiresAt - now : null;
     let status = 'missing';
@@ -245,6 +260,7 @@ class TokenManager {
       alias,
       name: ch?.name,
       endpoint: ch?.baseUrl,
+      noToken: false,
       status,
       expiresAt: e ? new Date(e.expiresAt).toISOString() : null,
       remainingMs,
@@ -265,6 +281,7 @@ class TokenManager {
 
   // ---------- Phase 4: background auto-refresh ----------
   async autoRefresh(alias, { force = false } = {}) {
+    if (this.channels[alias]?.noToken) return { alias, skipped: true, reason: 'no token needed' };
     const st = this.auto[alias] || (this.auto[alias] = {});
     const e = this.store[alias];
     const remaining = e ? e.expiresAt - Date.now() : -1;

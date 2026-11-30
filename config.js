@@ -58,6 +58,17 @@ const DEFAULT_CAMS = [
     url: "/manifest/all30.mpd",
     kid: "b75e0a8315d0499b834c00a3d5b91935",
     key: "39876c3c4f32a11dee56078febbb67dd"
+  },
+  {
+    id: "cam-6",
+    index: 5,
+    number: "06",
+    name: "HOUSE TALK",
+    description: "PBB House Talk Live",
+    alias: "talk",
+    url: "/manifest/talk.mpd",
+    kid: "b75e0a8315d0499b834c00a3d5b91935",
+    key: "39876c3c4f32a11dee56078febbb67dd"
   }
 ];
 

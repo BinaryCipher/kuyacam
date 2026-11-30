@@ -241,7 +241,7 @@
 
   // Resolve stream URL for camera and active server (s1 - s4)
   function resolveStreamUrl(rawUrl, index) {
-    const aliases = ['all', 'din', 'ext', 'main', 'all30'];
+    const aliases = ['all', 'din', 'ext', 'main', 'all30', 'talk'];
     const alias = (cams[index] && cams[index].alias) || aliases[index] || 'all';
     let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
     if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1 || streamUrl.indexOf('akamaized.net') !== -1) {
@@ -1195,11 +1195,13 @@
     }
 
     // Update tile visibility based on layout and hiddenCams
+    let visibleIdx = 0;
     players.forEach((p, idx) => {
       if (!p || !p.tile) return;
 
       p.tile.classList.toggle('main', idx === state.main);
       p.tile.classList.toggle('selected', idx === state.main);
+      p.tile.classList.remove('vis5-top');
 
       if (hidden.includes(idx)) {
         p.tile.classList.add('hidden-tile');
@@ -1217,6 +1219,10 @@
         p.tile.classList.toggle('hidden-tile', idx !== state.main && idx !== second);
       } else {
         p.tile.classList.remove('hidden-tile');
+        if (visibleCount === 5 && visibleIdx < 2) {
+          p.tile.classList.add('vis5-top');
+        }
+        visibleIdx++;
       }
     });
 
@@ -1706,6 +1712,13 @@
       if (!badge) return;
       const t = tokenUi.list.find(x => x.alias === cam.alias);
       if (!tokenUi.available || !t) { badge.style.display = 'none'; return; }
+      if (t.noToken) {
+        badge.className = 'badge token tok-valid';
+        badge.textContent = '🔑 OPEN';
+        badge.title = 'Open Akamai stream (no expiring token needed)';
+        badge.style.display = '';
+        return;
+      }
       const st = tokenState(t);
       const ms = t.expiresAt ? Date.parse(t.expiresAt) - Date.now() : null;
       badge.className = `badge token tok-${st}`;
@@ -1724,7 +1737,8 @@
     list.innerHTML = '';
     cams.forEach((cam) => {
       const t = tokenUi.list.find(x => x.alias === cam.alias);
-      const st = tokenState(t);
+      const isOpen = !!(t && t.noToken);
+      const st = isOpen ? 'valid' : tokenState(t);
       const ms = t && t.expiresAt ? Date.parse(t.expiresAt) - Date.now() : null;
       const auto = t && t.auto && t.auto.lastResult ? ` · auto: ${escapeHtml(t.auto.lastResult)}` : '';
       const item = document.createElement('div');
@@ -1732,8 +1746,8 @@
       item.innerHTML = `
         <span class="cam">CAM ${escapeHtml(cam.number)}</span>
         <span class="name">${escapeHtml(cam.name)} <span style="color:var(--dim)">(${escapeHtml(cam.alias)})</span></span>
-        <span class="left">${st === 'missing' ? 'NO TOKEN' : fmtRemaining(ms)}</span>
-        <span class="meta">Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}${auto}</span>
+        <span class="left">${isOpen ? 'OPEN' : (st === 'missing' ? 'NO TOKEN' : fmtRemaining(ms))}</span>
+        <span class="meta">${isOpen ? 'No expiring token required · ClearKey decrypted locally' : `Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}${auto}`}</span>
       `;
       list.appendChild(item);
     });
@@ -1984,7 +1998,7 @@
     window.addEventListener('keydown', e => {
       if (e.target.matches('input, textarea')) return;
       if (e.key === 'Escape') { closeSettings(); closeTokens(); return; }
-      if (/^[1-5]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
+      if (/^[1-6]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
 
       const k = e.key.toLowerCase();
       if (k === 'f') {

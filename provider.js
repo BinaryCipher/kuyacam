@@ -52,6 +52,14 @@ const AKAMAI_CHANNELS = {
     baseUrl: "https://absp-live.akamaized.net/dash/live/2099522/pbbcollab30allaccesslivestream/",
     kid: "b75e0a8315d0499b834c00a3d5b91935",
     key: "39876c3c4f32a11dee56078febbb67dd"
+  },
+  talk: {
+    name: "PBB House Talk",
+    alias: "talk",
+    baseUrl: "https://abslive.akamaized.net/dash/live/2027618/pbbhousetalk/",
+    kid: "b75e0a8315d0499b834c00a3d5b91935",
+    key: "39876c3c4f32a11dee56078febbb67dd",
+    noToken: true
   }
 };
 
@@ -60,7 +68,8 @@ const CHANNEL_KEYS = {
   din: Buffer.from(AKAMAI_CHANNELS.din.key, 'hex'),
   ext: Buffer.from(AKAMAI_CHANNELS.ext.key, 'hex'),
   main: Buffer.from(AKAMAI_CHANNELS.main.key, 'hex'),
-  all30: Buffer.from(AKAMAI_CHANNELS.all30.key, 'hex')
+  all30: Buffer.from(AKAMAI_CHANNELS.all30.key, 'hex'),
+  talk: Buffer.from(AKAMAI_CHANNELS.talk.key, 'hex')
 };
 
 const ALIAS_MAP = {
@@ -68,7 +77,8 @@ const ALIAS_MAP = {
   '2': 'din', 'cam2': 'din', 'cam-2': 'din', 'din': 'din', 'dining': 'din',
   '3': 'ext', 'cam3': 'ext', 'cam-3': 'ext', 'ext': 'ext',
   '4': 'main', 'cam4': 'main', 'cam-4': 'main', 'main': 'main',
-  '5': 'all30', 'cam5': 'all30', 'cam-5': 'all30', 'all30': 'all30', 'extra': 'all30'
+  '5': 'all30', 'cam5': 'all30', 'cam-5': 'all30', 'all30': 'all30', 'extra': 'all30',
+  '6': 'talk', 'cam6': 'talk', 'cam-6': 'talk', 'talk': 'talk', 'housetalk': 'talk'
 };
 
 // Seed tokens — only used to create tokens.json on first run. Update tokens from the in-app 🔑 Tokens panel.
@@ -134,12 +144,12 @@ class StreamProvider {
     const alias = this.normalizeAlias(rawAlias);
     const channel = AKAMAI_CHANNELS[alias];
 
-    // 1. Try Direct from Akamai first (params come from the persistent token store)
-    const manifestParams = this.tokens.getParams(alias);
+    // 1. Try Direct from Akamai first (params come from the persistent token store unless channel is open/noToken)
+    const manifestParams = channel && channel.noToken ? null : this.tokens.getParams(alias);
 
     if (channel && channel.baseUrl) {
       try {
-        const directAkamaiUrl = `${channel.baseUrl}manifest.mpd?${manifestParams}`;
+        const directAkamaiUrl = manifestParams ? `${channel.baseUrl}manifest.mpd?${manifestParams}` : `${channel.baseUrl}manifest.mpd`;
         const akamaiRes = await fetch(directAkamaiUrl, {
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
@@ -243,15 +253,17 @@ class StreamProvider {
       };
     }
 
-    // Ensure active Akamai token
-    let tokenEntry = this.tokenStore[alias];
-    if (!tokenEntry || !tokenEntry.token || Date.now() > tokenEntry.expiresAt) {
-      await this.getManifest(alias, 's1');
-      tokenEntry = this.tokenStore[alias];
-    }
-
     const chan = AKAMAI_CHANNELS[alias];
-    const tokenQuery = tokenEntry?.token ? `?${tokenEntry.token}` : '';
+    let tokenQuery = '';
+    if (!chan.noToken) {
+      // Ensure active Akamai token
+      let tokenEntry = this.tokenStore[alias];
+      if (!tokenEntry || !tokenEntry.token || Date.now() > tokenEntry.expiresAt) {
+        await this.getManifest(alias, 's1');
+        tokenEntry = this.tokenStore[alias];
+      }
+      tokenQuery = tokenEntry?.token ? `?${tokenEntry.token}` : '';
+    }
     const akamaiUrl = `${chan.baseUrl}${filename}${tokenQuery}`;
 
     return new Promise((resolve, reject) => {
