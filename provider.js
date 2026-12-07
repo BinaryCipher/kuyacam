@@ -58,8 +58,7 @@ const AKAMAI_CHANNELS = {
     alias: "talk",
     baseUrl: "https://abslive.akamaized.net/dash/live/2027618/pbbhousetalk/",
     kid: "b75e0a8315d0499b834c00a3d5b91935",
-    key: "39876c3c4f32a11dee56078febbb67dd",
-    noToken: true
+    key: "39876c3c4f32a11dee56078febbb67dd"
   }
 };
 

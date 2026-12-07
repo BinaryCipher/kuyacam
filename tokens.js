@@ -18,6 +18,8 @@ const AKAMAI_HEADERS = { 'User-Agent': UA, 'Referer': 'https://www.iwanttfc.com/
 const EXPIRING_MS = 2 * 60 * 60 * 1000;      // < 2h left => "expiring"
 const AUTO_CHECK_MS = 5 * 60 * 1000;         // scheduler tick
 const AUTO_RETRY_MS = 10 * 60 * 1000;        // min gap between auto attempts per channel
+// Tokens live ~24h but upstream only serves 12NN–6PM PHT, so renew any time < 20h remain (i.e. every on-air day)
+const AUTO_REFRESH_BELOW_MS = 20 * 60 * 60 * 1000;
 
 function parseExp(str) {
   const m = String(str || '').match(/exp=(\d{9,})/);
@@ -219,7 +221,11 @@ class TokenManager {
       }
     }
 
-    const updatedAliases = isAll ? Object.keys(this.channels) : [validateAlias];
+    // A wildcard token is only valid on the Akamai host it was issued for, so "all" means every camera on that host
+    const hostOf = (a) => new URL(this.channels[a].baseUrl).host;
+    const updatedAliases = isAll
+      ? Object.keys(this.channels).filter(a => !this.channels[a].noToken && hostOf(a) === hostOf(validateAlias))
+      : [validateAlias];
     const entry = this.makeEntry(parsed.params, source);
     if (!entry.token) throw new Error('No hdntl token found');
     for (const a of updatedAliases) {
@@ -287,33 +293,41 @@ class TokenManager {
     const remaining = e ? e.expiresAt - Date.now() : -1;
 
     if (!force) {
-      if (remaining > EXPIRING_MS) return { alias, skipped: true, reason: 'token still valid' };
+      if (remaining > AUTO_REFRESH_BELOW_MS) return { alias, skipped: true, reason: 'token still valid' };
       if (Date.now() - (st.lastAttempt || 0) < AUTO_RETRY_MS) return { alias, skipped: true, reason: 'retry backoff' };
     }
     st.lastAttempt = Date.now();
 
+    // Upstream doesn't know every alias (e.g. all30), so fall back to the other channels as token sources
+    const sources = [alias, ...Object.keys(this.channels).filter(a => a !== alias && !this.channels[a].noToken)];
+    let token = null;
+    let msg = 'no upstream source';
     try {
-      const res = await fetch(`https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=s1`, {
-        headers: { 'User-Agent': UA, 'Referer': 'https://pbbcollab.com/live' },
-        signal: AbortSignal.timeout(8000)
-      });
-      const body = await res.text();
-
-      if (!res.ok) {
-        let msg = `upstream HTTP ${res.status}`;
+      for (const src of sources) {
+        const res = await fetch(`https://pbbcollab.com/api/live/mpd/${src}.mpd?srv=s1`, {
+          headers: { 'User-Agent': UA, 'Referer': 'https://pbbcollab.com/live' },
+          signal: AbortSignal.timeout(8000)
+        });
+        const body = await res.text();
+        if (res.ok) {
+          token = extractHdntl(body);
+          if (token) break;
+          msg = 'upstream manifest contained no hdntl token';
+          continue;
+        }
+        msg = `upstream HTTP ${res.status}`;
+        let offAir = false;
         try {
           const j = JSON.parse(body);
-          if (j.offAir) msg = 'upstream off-air (cams air 12:00 NN – 6:00 PM PHT)';
-          else if (j.message) msg = j.message;
+          if (j.offAir) { offAir = true; msg = 'upstream off-air (cams air 12:00 NN – 6:00 PM PHT)'; }
+          else if (j.message || j.error) msg = j.message || j.error;
         } catch (_) {}
-        st.lastResult = msg;
-        return { alias, ok: false, message: msg };
+        if (offAir) break; // off-air applies to every channel
       }
 
-      const token = extractHdntl(body);
       if (!token) {
-        st.lastResult = 'upstream manifest contained no hdntl token';
-        return { alias, ok: false, message: st.lastResult };
+        st.lastResult = msg;
+        return { alias, ok: false, message: msg };
       }
       const exp = parseExp(token);
       if (e && exp && exp <= e.expiresAt && remaining > 0) {
@@ -327,11 +341,18 @@ class TokenManager {
         return { alias, ok: false, message: st.lastResult };
       }
 
-      this.set(alias, token, 'auto:pbbcollab');
+      // A path-wide token (acl=/*) works for every camera, so share it like a manual "apply to all"
+      const targets = /acl=(%2f|\/)\*/i.test(token)
+        ? Object.keys(this.channels).filter(a => !this.channels[a].noToken && !((this.store[a]?.expiresAt || 0) >= exp))
+        : [alias];
+      for (const a of targets) {
+        this.set(a, token, 'auto:pbbcollab');
+        if (this.auto[a]) { this.auto[a].lastResult = 'refreshed'; this.auto[a].lastSuccess = Date.now(); }
+      }
       st.lastResult = 'refreshed';
       st.lastSuccess = Date.now();
-      console.log(`[tokens] Auto-refreshed ${alias} token, valid until ${new Date(exp).toISOString()}`);
-      return { alias, ok: true, expiresAt: exp ? new Date(exp).toISOString() : null };
+      console.log(`[tokens] Auto-refreshed ${targets.join(', ')} token, valid until ${new Date(exp).toISOString()}`);
+      return { alias, ok: true, updatedAliases: targets, expiresAt: exp ? new Date(exp).toISOString() : null };
     } catch (err) {
       st.lastResult = `error: ${err.message}`;
       return { alias, ok: false, message: st.lastResult };
