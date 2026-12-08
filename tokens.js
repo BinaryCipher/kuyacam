@@ -221,10 +221,9 @@ class TokenManager {
       }
     }
 
-    // A wildcard token is only valid on the Akamai host it was issued for, so "all" means every camera on that host
-    const hostOf = (a) => new URL(this.channels[a].baseUrl).host;
+    // Akamai accepts the same wildcard hdntl token (full query params) on every host/camera, so "all" means every camera
     const updatedAliases = isAll
-      ? Object.keys(this.channels).filter(a => !this.channels[a].noToken && hostOf(a) === hostOf(validateAlias))
+      ? Object.keys(this.channels).filter(a => !this.channels[a].noToken)
       : [validateAlias];
     const entry = this.makeEntry(parsed.params, source);
     if (!entry.token) throw new Error('No hdntl token found');
