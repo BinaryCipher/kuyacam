@@ -566,7 +566,7 @@
       if (e.pointerType === 'touch') {
         pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
         try { tile.setPointerCapture(e.pointerId); } catch {}
-        if (pts.size === 2) { pinch = { d0: pinchDist(), s0: p.z.s }; isDragging = false; tile.dragged = true; return; }
+        if (pts.size === 2) { pinch = { d0: pinchDist(), s0: p.z.s }; isDragging = false; tile.dragged = true; tile.classList.add('panning'); return; }
       }
       if (p.z.s > 1.01) {
         isDragging = true;
@@ -600,7 +600,7 @@
 
     const endDrag = (e) => {
       pts.delete(e.pointerId);
-      if (pts.size < 2) pinch = null;
+      if (pts.size < 2 && pinch) { pinch = null; tile.classList.remove('panning'); }
       if (isDragging) {
         isDragging = false;
         tile.classList.remove('panning');
@@ -659,7 +659,13 @@
     applyZoom(p);
   }
 
+  // Wheel/pointermove fire far faster than the screen refreshes; render at most once per frame
   function applyZoom(p) {
+    if (p.zRaf) return;
+    p.zRaf = requestAnimationFrame(() => { p.zRaf = 0; renderZoom(p); });
+  }
+
+  function renderZoom(p) {
     const video = p.video;
     const tile = p.tile;
     if (!video || !tile) return;
@@ -739,9 +745,20 @@
         gainNode.connect(p.compressor);
         p.compressor.connect(ctx.destination);
         p.gainNode = gainNode;
+
+        // Audio is routed through Web Audio, so volume/mute set outside our UI (PiP window, media keys)
+        // only change the element; mirror them into the gain node and keep tiles + solo in sync.
+        p.video.addEventListener('volumechange', () => {
+          getAudioContext();
+          if (p.gainNode) p.gainNode.gain.value = (p.video.muted ? 0 : p.video.volume) * (p.boost || 1);
+          if (state.solo && !p.video.muted) {
+            players.forEach(o => { if (o && o !== p && o.video && !o.video.muted) o.video.muted = true; });
+          }
+          updateMuteUI();
+        });
       }
       if (p.gainNode) {
-        p.gainNode.gain.value = factor;
+        p.gainNode.gain.value = (p.video.muted ? 0 : p.video.volume) * factor;
       }
     } catch (err) {
       console.warn('Audio boost WebAudio node notice:', err);
@@ -798,7 +815,7 @@
   // Configure and Load Video Feed
   async function loadStream(index) {
     const p = players[index];
-    if (!p) return;
+    if (!p || isCamHidden(index)) return; // hidden by the user: don't connect; toggleCam loads it on unhide
 
     const cam = cams[index];
     const loadingEl = $(`#loading-${index}`);
@@ -837,7 +854,7 @@
         });
         await p.player.start(index + 1, state.server || 's1');
         p.ready = true;
-        p.err = false;
+        p.err = false; p.fails = 0;
         if (loadingEl) loadingEl.classList.add('hidden');
       } else if (p.player && p.player.load) {
         // ClearKey DRM configuration for Shaka
@@ -906,7 +923,7 @@
         const mimeType = (targetUrl.includes('.mpd') || targetUrl.includes('manifest')) ? 'application/dash+xml' : undefined;
         await p.player.load(targetUrl, null, mimeType);
         p.ready = true;
-        p.err = false;
+        p.err = false; p.fails = 0;
         if (loadingEl) loadingEl.classList.add('hidden');
       }
 
@@ -941,9 +958,11 @@
           <span style="font-size:10px;margin-top:4px;">${e?.message || 'Auto-reconnecting...'}</span>
         `;
       }
+      // Offline cams are auto-hidden: retry fast a few times, then check quietly once a minute
+      p.fails = (p.fails || 0) + 1;
       setTimeout(() => {
         if (p.err && players[index] === p) loadStream(index);
-      }, 3000);
+      }, p.fails <= 3 ? 3000 : 60000);
     }
   }
 
@@ -968,7 +987,8 @@
   function watchdog() {
     if (document.hidden) return; // background tabs are throttled, would look frozen
     players.forEach((p, i) => {
-      if (!p || !p.video || Date.now() - (p.lastReload || 0) < RELOAD_COOLDOWN_MS) return;
+      // Hidden or offline cams are left to loadStream's own retry; no watchdog reloads or toasts for them
+      if (!p || !p.video || p.err || isCamHidden(i) || Date.now() - (p.lastReload || 0) < RELOAD_COOLDOWN_MS) return;
       const v = p.video;
       const frozen = p.ready && !v.paused && v.currentTime === p.lastTime;
       p.lastTime = v.currentTime;
@@ -1071,7 +1091,13 @@
       headerHealthTag.className = 'tag health-tag' + (liveCamsCount === cams.length ? '' : liveCamsCount > 0 ? ' warning' : ' danger');
     }
   }
-  setInterval(updateTelemetry, 1000);
+  let offlineKey = '';
+  setInterval(() => {
+    updateTelemetry();
+    // Re-layout only when some cam flips between online and offline
+    const key = players.map(p => (p?.err ? 1 : 0)).join('');
+    if (key !== offlineKey) { offlineKey = key; applyLayout(); }
+  }, 1000);
 
   // Returning to a background tab: timers were throttled, so playback is stalled or far behind live.
   // Only fix a playhead that fell outside the buffer; never seek toward the live end, that drains the cushion.
@@ -1125,7 +1151,7 @@
       state.hiddenCams = state.hiddenCams.filter(i => i !== index);
       if (index === 3) state.hideCam4 = false;
       const p = players[index];
-      if (p && p.player) loadStream(index);
+      if (p) loadStream(index); // may never have loaded if it was hidden at startup
       toast(`Cam ${cams[index]?.number || (index + 1)} Visible`);
     } else {
       // Prevent hiding all cameras
@@ -1158,9 +1184,13 @@
 
   // Layout switcher: 'grid', 'top', 'side', 'duo', 'single'
   function applyLayout() {
-    const hidden = Array.isArray(state.hiddenCams) ? state.hiddenCams : [];
+    const userHidden = Array.isArray(state.hiddenCams) ? state.hiddenCams : [];
+    // Offline cams drop out of the grid but aren't saved as hidden; loadStream keeps retrying and they return on reconnect
+    let hidden = userHidden.concat(cams.map((_, i) => i).filter(i => !userHidden.includes(i) && players[i]?.err));
+    if (hidden.length >= cams.length) hidden = userHidden; // everything offline: show the OFFLINE tiles rather than a blank page
     const visibleCount = cams.filter((_, idx) => !hidden.includes(idx)).length;
-    const isCam4Hidden = hidden.includes(3);
+    const isCam4Hidden = userHidden.includes(3);
+    const mainIdx = hidden.includes(state.main) ? cams.findIndex((_, i) => !hidden.includes(i)) : state.main;
 
     grid.className = `layout-${state.layout} cams-${cams.length} vis-${visibleCount} ${isCam4Hidden ? 'hide-cam4' : ''}`;
 
@@ -1172,7 +1202,7 @@
     // Update Cam Show/Hide buttons in header
     $$('#camVisGrp button').forEach(b => {
       const idx = +b.dataset.visCam;
-      const isHidden = hidden.includes(idx);
+      const isHidden = userHidden.includes(idx);
       b.classList.toggle('on', !isHidden);
       b.classList.toggle('dimmed', isHidden);
       b.title = isHidden ? `Show Cam ${cams[idx]?.number || (idx + 1)}` : `Hide Cam ${cams[idx]?.number || (idx + 1)}`;
@@ -1181,7 +1211,7 @@
     // Update Cam Main selector buttons in header
     $$('#camGrp button').forEach(b => {
       const idx = +b.dataset.cam;
-      const isHidden = hidden.includes(idx);
+      const isHidden = userHidden.includes(idx);
       b.classList.toggle('on', idx === state.main);
       b.classList.toggle('dimmed', isHidden);
     });
@@ -1199,24 +1229,24 @@
     players.forEach((p, idx) => {
       if (!p || !p.tile) return;
 
-      p.tile.classList.toggle('main', idx === state.main);
-      p.tile.classList.toggle('selected', idx === state.main);
+      p.tile.classList.toggle('main', idx === mainIdx);
+      p.tile.classList.toggle('selected', idx === mainIdx);
       p.tile.classList.remove('vis5-top');
 
       if (hidden.includes(idx)) {
         p.tile.classList.add('hidden-tile');
-        if (p.video) p.video.muted = true;
+        if (p.video && userHidden.includes(idx)) p.video.muted = true;
         return;
       }
 
       if (state.layout === 'single') {
-        p.tile.classList.toggle('hidden-tile', idx !== state.main);
+        p.tile.classList.toggle('hidden-tile', idx !== mainIdx);
       } else if (state.layout === 'duo') {
         const availableIndices = cams.map((_, i) => i).filter(i => !hidden.includes(i));
-        let mPos = availableIndices.indexOf(state.main);
+        let mPos = availableIndices.indexOf(mainIdx);
         if (mPos === -1) mPos = 0;
         let second = availableIndices[(mPos + 1) % availableIndices.length];
-        p.tile.classList.toggle('hidden-tile', idx !== state.main && idx !== second);
+        p.tile.classList.toggle('hidden-tile', idx !== mainIdx && idx !== second);
       } else {
         p.tile.classList.remove('hidden-tile');
         if (visibleCount === 5 && visibleIdx < 2) {
@@ -1635,6 +1665,7 @@
         }
 
         pipBtn.disabled = true;
+        getAudioContext(); // resume audio on this click; PiP window controls don't count as a page gesture
         try {
           if (isActive) {
             await document.exitPictureInPicture();

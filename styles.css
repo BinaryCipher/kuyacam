@@ -492,6 +492,11 @@ header.show-header {
   cursor: grabbing !important;
 }
 
+/* Follow the finger/mouse 1:1 while dragging or pinching; the easing made it trail behind */
+.tile.panning video {
+  transition: none;
+}
+
 /* Video Element */
 .video-wrap {
   position: absolute;
