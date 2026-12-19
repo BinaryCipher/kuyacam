@@ -69,6 +69,10 @@
   const $$ = selector => document.querySelectorAll(selector);
 
   const grid = $('#grid');
+  const videoQuality = $('#videoQuality');
+  const fallbackQuality = +new URLSearchParams(location.search).get('q') ||
+    (matchMedia('(pointer: coarse)').matches ? 360 : 0);
+  videoQuality.value = String(state.videoQuality ?? 0);
   const players = []; // Array of { player, video, tile, ready, err, cam, z: {s, x, y}, gainNode, boost }
   let audioCtx = null;
 
@@ -307,7 +311,7 @@
             ${cam.kid && cam.key ? '<span class="badge drm" title="ClearKey DRM Protected">DRM</span>' : ''}
           </div>
           <div class="r">
-            <div id="stats-${index}" class="stats-telemetry"><span class="pill res">1080p</span></div>
+            <div id="stats-${index}" class="stats-telemetry"><span class="pill">CONNECTING</span></div>
             <small>${cam.description || ''}</small>
           </div>
         </div>
@@ -346,6 +350,9 @@
 
       if (window.shaka && shaka.Player.isBrowserSupported()) {
         player = new shaka.Player();
+        player.addEventListener('trackschanged', () => {
+          if (state.videoQuality && !isCamHidden(index)) applyVideoQuality(player);
+        });
         player.getNetworkingEngine().registerRequestFilter((type, request) => {
           if (request.headers) {
             delete request.headers.Referer;
@@ -390,8 +397,7 @@
           video,
           cameras: pbbCams,
           useConfiguredManifest: isLocal,
-          server: state.server || 's1',
-          quality: +new URLSearchParams(location.search).get('q') || (matchMedia('(pointer: coarse)').matches ? 360 : 0)
+          server: state.server || 's1'
         });
       }
 
@@ -813,6 +819,30 @@
   }
 
   // Configure and Load Video Feed
+  function applyVideoQuality(player) {
+    const requestedHeight = state.videoQuality;
+    if (!requestedHeight) {
+      player.configure('abr.enabled', true);
+      return;
+    }
+
+    const tracks = player.getVariantTracks().filter(track => track.height > 0);
+    if (!tracks.length) return;
+
+    const availableHeights = tracks.map(track => track.height);
+    const heightsWithinLimit = availableHeights.filter(height => height <= requestedHeight);
+    const height = heightsWithinLimit.length ? Math.max(...heightsWithinLimit) : Math.min(...availableHeights);
+    const active = tracks.find(track => track.active);
+    const candidates = tracks.filter(track => track.height === height);
+    const sameAudio = active?.audioId == null ? [] : candidates.filter(track => track.audioId === active.audioId);
+    const track = (sameAudio.length ? sameAudio : candidates).reduce((best, candidate) =>
+      candidate.bandwidth > best.bandwidth ? candidate : best
+    );
+
+    player.configure('abr.enabled', false);
+    if (!track.active) player.selectVariantTrack(track, true);
+  }
+
   async function loadStream(index) {
     const p = players[index];
     if (!p || isCamHidden(index)) return; // hidden by the user: don't connect; toggleCam loads it on unhide
@@ -838,6 +868,7 @@
       if (window.PBBStream && p.player instanceof PBBStream) {
         // Update PBBStream cameras config with active server
         p.player.server = state.server || 's1';
+        p.player.quality = state.videoQuality ?? fallbackQuality;
         const aliases = ['all', 'din', 'ext', 'main'];
         p.player.cameras = cams.map((c, i) => {
           const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
@@ -902,8 +933,7 @@
           abr: {
             enabled: true,
             defaultBandwidthEstimate: 6000000,
-            useNetworkInformation: true,
-            restrictions: {}
+            useNetworkInformation: true
           }
         };
 
@@ -922,6 +952,7 @@
 
         const mimeType = (targetUrl.includes('.mpd') || targetUrl.includes('manifest')) ? 'application/dash+xml' : undefined;
         await p.player.load(targetUrl, null, mimeType);
+        applyVideoQuality(p.player);
         p.ready = true;
         p.err = false; p.fails = 0;
         if (loadingEl) loadingEl.classList.add('hidden');
@@ -1375,6 +1406,75 @@
   }
 
   // Wire header buttons
+  function drawCameraLayout(ctx) {
+    const bounds = grid.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return false;
+
+    const sx = ctx.canvas.width / bounds.width;
+    const sy = ctx.canvas.height / bounds.height;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+    let drewFrame = false;
+    for (const p of players) {
+      const video = p?.video;
+      if (!video?.videoWidth || video.readyState < 2) continue;
+      const tile = p.tile.getBoundingClientRect();
+      if (!tile.width || !tile.height) continue;
+      const rect = video.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+
+      const fit = video.classList.contains('fit-cover') ? Math.max : Math.min;
+      const scale = fit(rect.width / video.videoWidth, rect.height / video.videoHeight);
+      const width = video.videoWidth * scale;
+      const height = video.videoHeight * scale;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect((tile.left - bounds.left) * sx, (tile.top - bounds.top) * sy, tile.width * sx, tile.height * sy);
+      ctx.clip();
+      try {
+        ctx.drawImage(video,
+          (rect.left - bounds.left + (rect.width - width) / 2) * sx,
+          (rect.top - bounds.top + (rect.height - height) / 2) * sy,
+          width * sx, height * sy);
+        drewFrame = true;
+      } finally {
+        ctx.restore();
+      }
+    }
+    return drewFrame;
+  }
+
+  function takeScreenshot() {
+    const bounds = grid.getBoundingClientRect();
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(window.devicePixelRatio || 1, 3840 / Math.max(bounds.width, bounds.height));
+    canvas.width = Math.round(bounds.width * scale);
+    canvas.height = Math.round(bounds.height * scale);
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx || !canvas.width || !canvas.height || !drawCameraLayout(ctx)) {
+        toast('Wait for a visible camera to load before taking a screenshot');
+        return;
+      }
+      canvas.toBlob(blob => {
+        if (!blob) {
+          toast('Could not save the screenshot');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `kuyacam-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }, 'image/png');
+    } catch (error) {
+      console.error('Screenshot capture failed:', error);
+      toast('Could not capture this camera layout');
+    }
+  }
+
   function wireHeaderEvents() {
     // Auto-reveal header on mouse near top edge
     let headerTimer;
@@ -1477,6 +1577,20 @@
     });
 
     $('#reloadAllBtn')?.addEventListener('click', reloadAllFeeds);
+    $('#screenshotBtn').addEventListener('click', takeScreenshot);
+
+    videoQuality.addEventListener('change', () => {
+      state.videoQuality = Number(videoQuality.value);
+      store.setState(state);
+      players.forEach((p, index) => {
+        if (isCamHidden(index)) return;
+        if (p.player?.getVariantTracks) {
+          applyVideoQuality(p.player);
+        } else if (window.PBBStream && p.player instanceof PBBStream) {
+          loadStream(index);
+        }
+      });
+    });
 
     // High-Fidelity Multi-Cam Layout Recorder:
     // Powered by Kuya Cam Server-Side Decryption Relay (unencrypted MP4 streams)
@@ -1504,23 +1618,7 @@
       cv.height = Math.round(gr0.height * scale);
       const ctx = cv.getContext('2d');
 
-      const draw = () => {
-        ctx.fillStyle = '#000';
-        ctx.fillRect(0, 0, cv.width, cv.height);
-        const g = grid.getBoundingClientRect(), sx = cv.width / g.width, sy = cv.height / g.height;
-        players.forEach(p => {
-          const v = p?.video, r = v?.getBoundingClientRect();
-          if (!v || !v.videoWidth || v.readyState < 2 || !r.width) return; // skips hidden tiles
-          const k = (v.classList.contains('fit-cover') ? Math.max : Math.min)(r.width / v.videoWidth, r.height / v.videoHeight);
-          const dw = v.videoWidth * k, dh = v.videoHeight * k;
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect((r.left - g.left) * sx, (r.top - g.top) * sy, r.width * sx, r.height * sy);
-          ctx.clip();
-          ctx.drawImage(v, (r.left - g.left + (r.width - dw) / 2) * sx, (r.top - g.top + (r.height - dh) / 2) * sy, dw * sx, dh * sy);
-          ctx.restore();
-        });
-      };
+      const draw = () => drawCameraLayout(ctx);
       draw();
       const drawTimer = setInterval(draw, 1000 / 30);
       const stream = cv.captureStream(30);
@@ -2027,7 +2125,7 @@
   // Keyboard Shortcuts
   function wireKeyboard() {
     window.addEventListener('keydown', e => {
-      if (e.target.matches('input, textarea')) return;
+      if (e.target.matches('input, textarea, select')) return;
       if (e.key === 'Escape') { closeSettings(); closeTokens(); return; }
       if (/^[1-6]$/.test(e.key)) { setMainCam(+e.key - 1); return; }
 

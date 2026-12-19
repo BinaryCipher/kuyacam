@@ -450,9 +450,22 @@
       var reps = adaptation.getElementsByTagName("Representation");
       var rep = null;
       if (wantedHeight) {
+        var lowestRep = null;
+        var lowestHeight = Infinity;
+        var bestHeight = 0;
         for (var ri = 0; ri < reps.length; ri++) {
-          if (Number(reps[ri].getAttribute("height")) === wantedHeight) { rep = reps[ri]; break; }
+          var height = Number(reps[ri].getAttribute("height"));
+          if (height <= 0) continue;
+          if (height < lowestHeight) {
+            lowestRep = reps[ri];
+            lowestHeight = height;
+          }
+          if (height <= wantedHeight && height > bestHeight) {
+            rep = reps[ri];
+            bestHeight = height;
+          }
         }
+        if (!rep) rep = lowestRep;
       }
       if (!rep) rep = reps[0];
       var tmpl = rep ? rep.getElementsByTagName("SegmentTemplate")[0] : null;

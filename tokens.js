@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 
 const TOKENS_FILE = process.env.KUYACAM_TOKENS_FILE || path.join(__dirname, 'tokens.json');
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
 const AKAMAI_HEADERS = { 'User-Agent': UA, 'Referer': 'https://www.iwanttfc.com/', 'Origin': 'https://www.iwanttfc.com' };
 
 const EXPIRING_MS = 2 * 60 * 60 * 1000;      // < 2h left => "expiring"
@@ -202,7 +202,10 @@ class TokenManager {
 
     const check = await this.validate(validateAlias, parsed.params);
     if (!check.ok && !force) {
-      const err = new Error(`Akamai rejected this token (${check.message})`);
+      const message = check.status === 403
+        ? `Akamai refused access for ${validateAlias} (HTTP 403). Open the matching feed in iWant and confirm it plays, then try a fresh full manifest URL for that feed.`
+        : `Akamai rejected this token for ${validateAlias} (${check.message})`;
+      const err = new Error(message);
       err.validation = check;
       throw err;
     }
@@ -373,4 +376,4 @@ class TokenManager {
   }
 }
 
-module.exports = { TokenManager, parseExp, extractHdntl };
+module.exports = { TokenManager, parseExp, extractHdntl, AKAMAI_HEADERS };

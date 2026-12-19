@@ -186,6 +186,14 @@ header.show-header {
   font-size: 11px;
 }
 
+#videoQuality {
+  background: #121215;
+  border: 1px solid var(--line2);
+  border-radius: 3px;
+  padding: 4px;
+  cursor: pointer;
+}
+
 .spacer {
   flex: 1;
 }

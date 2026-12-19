@@ -15,7 +15,7 @@
 
 const https = require('https');
 const crypto = require('crypto');
-const { TokenManager } = require('./tokens');
+const { TokenManager, AKAMAI_HEADERS } = require('./tokens');
 
 const AKAMAI_CHANNELS = {
   all: {
@@ -150,11 +150,7 @@ class StreamProvider {
       try {
         const directAkamaiUrl = manifestParams ? `${channel.baseUrl}manifest.mpd?${manifestParams}` : `${channel.baseUrl}manifest.mpd`;
         const akamaiRes = await fetch(directAkamaiUrl, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
-            'Referer': 'https://www.iwanttfc.com/',
-            'Origin': 'https://www.iwanttfc.com'
-          },
+          headers: AKAMAI_HEADERS,
           signal: AbortSignal.timeout(6000)
         });
 
@@ -266,11 +262,7 @@ class StreamProvider {
     const akamaiUrl = `${chan.baseUrl}${filename}${tokenQuery}`;
 
     return new Promise((resolve, reject) => {
-      const headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
-        'Referer': 'https://www.iwanttfc.com/',
-        'Origin': 'https://www.iwanttfc.com'
-      };
+      const headers = { ...AKAMAI_HEADERS };
       if (rangeHeader) headers['Range'] = rangeHeader;
 
       const req = https.get(akamaiUrl, { agent: this.agent, headers }, (res) => {
