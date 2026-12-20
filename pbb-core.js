@@ -1,9 +1,8 @@
 /*
  * PBB LIVE STREAM — standalone static player
  *
- * Zero dependencies. No Cloudflare, no Workers, no bridge iframe, no sealed
- * vault, no CDN, no API calls. The only network traffic is the Akamai DASH
- * manifest and .mp4 segments for the selected camera.
+ * Zero dependencies. No third-party proxy or fallback. Manifests use the
+ * same-origin /manifest routes, which relay directly to Akamai.
  *
  * Requires a secure context for WebCrypto (https:// or http://localhost).
  *
@@ -17,16 +16,12 @@
   /* ------------------------------------------------------------------
    * 1. Camera table — plaintext config, embedded keys. No fetch needed.
    * ------------------------------------------------------------------ */
-  // Optional backup MPD source. Set window.PBB_FALLBACK_MPD to a real static
-  // manifest URL if the primary Akamai source is unavailable.
-  var FALLBACK_MPD_URL = "https://pbbcollab.com/api/live/mpd/all.mpd?srv=s1";
-
   var PBB_CAMERAS = [
     {
       id: 1,
       name: "All Access Live",
       alias: "all",
-      mpdUrl: "https://pbbcollab.com/api/live/mpd/all.mpd",
+      mpdUrl: "/manifest/all.mpd",
       keyId: "b75e0a8315d0499b834c00a3d5b91935",
       key: "39876c3c4f32a11dee56078febbb67dd"
     },
@@ -34,7 +29,7 @@
       id: 2,
       name: "Dining Area",
       alias: "din",
-      mpdUrl: "https://pbbcollab.com/api/live/mpd/din.mpd",
+      mpdUrl: "/manifest/din.mpd",
       keyId: "ea6588d030c94ca89925ac0c49974430",
       key: "3e6de4afee1eff8e14f9506b76ac9ee6"
     },
@@ -42,7 +37,7 @@
       id: 3,
       name: "External Den",
       alias: "ext",
-      mpdUrl: "https://pbbcollab.com/api/live/mpd/ext.mpd",
+      mpdUrl: "/manifest/ext.mpd",
       keyId: "b750a40736a24e60b5a4f256208b92c5",
       key: "af07292597f692726dcac2bd297ddf8e"
     },
@@ -50,7 +45,7 @@
       id: 4,
       name: "Living Area",
       alias: "main",
-      mpdUrl: "https://pbbcollab.com/api/live/mpd/main.mpd",
+      mpdUrl: "/manifest/main.mpd",
       keyId: "1044e7ece2d741bcafe80d8613da104f",
       key: "f5e17f169ff05ea40c5d3f065f523942"
     }
@@ -645,17 +640,7 @@
         mpdUrlUsed = mpdUrlUsed.replace(/srv=s[1-4]/i, "srv=" + currentSrv);
       }
     }
-    var mpdRes;
-    try {
-      mpdRes = await this._fetch(mpdUrlUsed);
-    } catch (e) {
-      if (this.useConfiguredManifest) throw e;
-      var alias = this.camera.alias || (this.camera.id === 1 ? "all" : this.camera.id === 2 ? "din" : this.camera.id === 3 ? "ext" : "main");
-      var fallback = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${currentSrv}`;
-      this.log("primary source failed — trying fallback (" + currentSrv.toUpperCase() + ")");
-      mpdUrlUsed = fallback;
-      mpdRes = await this._fetch(mpdUrlUsed);
-    }
+    var mpdRes = await this._fetch(mpdUrlUsed);
     this.mpdUrlUsed = mpdUrlUsed;
     var mpdText = new TextDecoder().decode(mpdRes.bytes);
     var base = mpdUrlUsed.slice(0, mpdUrlUsed.lastIndexOf("/") + 1);
@@ -703,7 +688,9 @@
       var t = self.pumping = Date.now();
       self._pump().catch(function (e) { self.log("pump: " + e.message); }).then(function () { if (self.pumping === t) self.pumping = 0; });
     }, 2000);
-    this.refreshTimer = setInterval(function () { self._refreshManifest().catch(function () {}); }, 60000);
+    this.refreshTimer = setInterval(function () {
+      self._refreshManifest().catch(function (e) { self.log("manifest refresh: " + e.message); });
+    }, 60000);
     return this;
   };
 

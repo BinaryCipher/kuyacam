@@ -955,7 +955,7 @@ video.fit-cover {
 .token-msg { font-size: 11px; min-height: 14px; white-space: pre-wrap; }
 .token-msg.ok { color: #34d399; }
 .token-msg.err { color: #f87171; }
-.token-auto-note { font-size: 10px; color: var(--dim); line-height: 1.5; }
+.token-manual-note { font-size: 10px; color: var(--dim); line-height: 1.5; }
 
 /* Toast */
 .toast {

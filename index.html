@@ -89,7 +89,7 @@
     <div class="spacer"></div>
 
     <div class="grp">
-      <button id="tokensBtn" title="Akamai stream tokens: expiry & in-app update" hidden><span class="tok-dot" id="tokensDot"></span>🔑 Tokens</button>
+      <button id="tokensBtn" title="Akamai stream token expiry and manual update"><span class="tok-dot" id="tokensDot"></span>🔑 Tokens</button>
       <button id="settingsBtn" title="Configure MPD URLs & ClearKey KID/KEY">⚙ Settings</button>
       <button id="reloadAllBtn" title="Reload all feeds (R)">↻ All</button>
       <button id="recBtn" title="Record video layout (new file every 10 min)">⏺ Rec</button>
@@ -150,12 +150,12 @@
         <div id="tokenMsg" class="token-msg"></div>
       </div>
 
-      <div class="token-auto-note" id="tokenAutoNote">
-        Auto-refresh checks every 5 min and renews tokens that expire within 2h, using the pbbcollab.com upstream. It only works while cams are on air (12:00 NN – 6:00 PM PHT).
+      <div class="token-manual-note" id="tokenManualNote">
+        Tokens are not refreshed automatically. Paste a fresh command or token and select Validate &amp; Apply when a token expires.
       </div>
     </div>
     <div class="modal-foot">
-      <button id="tokenAutoBtn" title="Try to fetch fresh tokens from the upstream now">⟳ Try Auto-Refresh Now</button>
+      <button id="tokenManualBtn" title="Focus the token input to enter a fresh token">Enter New Token</button>
       <button id="tokenApplyBtn" class="on">Validate & Apply</button>
     </div>
   </div>

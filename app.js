@@ -248,7 +248,8 @@
     const aliases = ['all', 'din', 'ext', 'main', 'all30', 'talk'];
     const alias = (cams[index] && cams[index].alias) || aliases[index] || 'all';
     let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
-    if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1 || streamUrl.indexOf('akamaized.net') !== -1) {
+    // Older saved settings may contain proxy manifest paths or Akamai URLs.
+    if (/\/api\/live\/mpd\/[^/?]+\.mpd(?:[?#]|$)/i.test(streamUrl) || streamUrl.indexOf('akamaized.net') !== -1) {
       streamUrl = `/manifest/${alias}.mpd`;
     }
     const srv = state.server || 's1';
@@ -1790,8 +1791,7 @@
   }
 
   // ==========================================================================
-  // Akamai Token Manager (Phase 2: in-app paste, Phase 3: expiry countdowns,
-  // Phase 4: trigger upstream auto-refresh). Backed by /api/tokens on server.js.
+  // Akamai Token Manager: manual token updates and expiry countdowns.
   // ==========================================================================
   const tokenUi = { list: [], canEdit: false, available: false, parseTimer: null };
 
@@ -1824,10 +1824,9 @@
       tokenUi.list = data.tokens || [];
       tokenUi.canEdit = !!data.canEdit;
       tokenUi.available = true;
-      const btn = $('#tokensBtn');
-      if (btn) btn.hidden = false;
     } catch (e) {
-      tokenUi.available = false; // Static hosting (Vercel) or older server: hide token UI
+      tokenUi.available = false;
+      tokenUi.canEdit = false;
     }
     renderTokenBadges();
     if (!$('#tokensModal')?.classList.contains('hidden')) renderTokenList();
@@ -1869,14 +1868,13 @@
       const isOpen = !!(t && t.noToken);
       const st = isOpen ? 'valid' : tokenState(t);
       const ms = t && t.expiresAt ? Date.parse(t.expiresAt) - Date.now() : null;
-      const auto = t && t.auto && t.auto.lastResult ? ` · auto: ${escapeHtml(t.auto.lastResult)}` : '';
       const item = document.createElement('div');
       item.className = `token-item tok-${st}`;
       item.innerHTML = `
         <span class="cam">CAM ${escapeHtml(cam.number)}</span>
         <span class="name">${escapeHtml(cam.name)} <span style="color:var(--dim)">(${escapeHtml(cam.alias)})</span></span>
         <span class="left">${isOpen ? 'OPEN' : (st === 'missing' ? 'NO TOKEN' : fmtRemaining(ms))}</span>
-        <span class="meta">${isOpen ? 'No expiring token required · ClearKey decrypted locally' : `Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}${auto}`}</span>
+        <span class="meta">${isOpen ? 'No expiring token required · ClearKey decrypted locally' : `Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}`}</span>
       `;
       list.appendChild(item);
     });
@@ -1981,24 +1979,10 @@
     }
   }
 
-  async function triggerAutoRefresh() {
-    const btn = $('#tokenAutoBtn');
-    btn.disabled = true;
-    setTokenMsg('Asking upstream for fresh tokens…');
-    try {
-      const res = await fetch('/api/tokens/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      const d = await res.json();
-      if (!d.success) throw new Error(d.error);
-      const ok = d.results.filter(r => r.ok);
-      ok.forEach(r => reloadCamsByAlias(r.alias));
-      const lines = d.results.map(r => `${r.alias}: ${r.ok ? '✓ refreshed' : (r.message || r.reason || 'no change')}`);
-      setTokenMsg(lines.join('\n'), ok.length ? 'ok' : 'err');
-      await fetchTokens();
-    } catch (e) {
-      setTokenMsg('✕ ' + e.message, 'err');
-    } finally {
-      btn.disabled = !tokenUi.canEdit;
-    }
+  function focusTokenInput() {
+    if (!tokenUi.canEdit) return;
+    $('#tokenInput').focus();
+    setTokenMsg('Paste a fresh N_m3u8DL-RE command, manifest URL, or hdntl token, then select Validate & Apply.');
   }
 
   function openTokens() {
@@ -2006,7 +1990,7 @@
     renderTokenList();
     setTokenMsg(tokenUi.canEdit ? '' : 'Read-only: token updates are only allowed on the computer running server.js (localhost).', tokenUi.canEdit ? '' : 'err');
     $('#tokenApplyBtn').disabled = !tokenUi.canEdit;
-    $('#tokenAutoBtn').disabled = !tokenUi.canEdit;
+    $('#tokenManualBtn').disabled = !tokenUi.canEdit;
     $('#tokenInput').disabled = !tokenUi.canEdit;
     $('#tokensModal').classList.remove('hidden');
     fetchTokens();
@@ -2021,7 +2005,7 @@
     $('#tokensBtn')?.addEventListener('click', openTokens);
     $('#closeTokensBtn')?.addEventListener('click', closeTokens);
     $('#tokenApplyBtn')?.addEventListener('click', applyToken);
-    $('#tokenAutoBtn')?.addEventListener('click', triggerAutoRefresh);
+    $('#tokenManualBtn')?.addEventListener('click', focusTokenInput);
     $('#tokensModal')?.addEventListener('click', e => { if (e.target.id === 'tokensModal') closeTokens(); });
     const onInput = () => { clearTimeout(tokenUi.parseTimer); tokenUi.parseTimer = setTimeout(previewTokenInput, 250); };
     $('#tokenInput')?.addEventListener('input', onInput);
@@ -2029,7 +2013,7 @@
     $('#tokenInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) applyToken(); });
 
     fetchTokens();
-    setInterval(fetchTokens, 60000);       // refresh server state (auto-refresh results)
+    setInterval(fetchTokens, 60000);       // refresh server token state
     setInterval(renderTokenBadges, 30000); // smooth local countdown
   }
 

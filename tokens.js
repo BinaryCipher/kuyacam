@@ -4,8 +4,7 @@
  * Phase 1: Persistent token store (tokens.json) — survives restarts, no code edits needed.
  * Phase 2: Parse pasted N_m3u8DL-RE commands / Akamai manifest URLs / raw hdntl tokens.
  * Phase 3: Expiry status reporting (valid / expiring / expired) for UI countdowns.
- * Phase 4: Background auto-refresh from the pbbcollab.com upstream manifest
- *          (works only while the upstream is on-air, 12:00 NN – 6:00 PM PHT).
+ * Tokens are updated manually from a pasted N_m3u8DL-RE command or manifest URL.
  */
 
 const fs = require('fs');
@@ -16,10 +15,6 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const AKAMAI_HEADERS = { 'User-Agent': UA, 'Referer': 'https://www.iwanttfc.com/', 'Origin': 'https://www.iwanttfc.com' };
 
 const EXPIRING_MS = 2 * 60 * 60 * 1000;      // < 2h left => "expiring"
-const AUTO_CHECK_MS = 5 * 60 * 1000;         // scheduler tick
-const AUTO_RETRY_MS = 10 * 60 * 1000;        // min gap between auto attempts per channel
-// Tokens live ~24h but upstream only serves 12NN–6PM PHT, so renew any time < 20h remain (i.e. every on-air day)
-const AUTO_REFRESH_BELOW_MS = 20 * 60 * 60 * 1000;
 
 function parseExp(str) {
   const m = String(str || '').match(/exp=(\d{9,})/);
@@ -53,8 +48,6 @@ class TokenManager {
     this.onKeyChange = onKeyChange;
     this.onTokenChange = () => {};
     this.store = {};      // alias -> { token, params, expiresAt, updatedAt, source }
-    this.auto = {};       // alias -> { lastAttempt, lastResult, lastSuccess }
-    this.timer = null;
 
     const saved = this.load();
     // Pick the newest saved token to share with any newly added channel
@@ -76,7 +69,6 @@ class TokenManager {
         this.store[alias] = this.makeEntry(seeds[alias], 'seed');
         dirty = true;
       }
-      this.auto[alias] = { lastAttempt: 0, lastResult: null, lastSuccess: null };
     }
     // Re-apply any ClearKey overrides persisted from earlier pastes
     if (saved?.keys) {
@@ -297,104 +289,12 @@ class TokenManager {
       updatedAt: e?.updatedAt ? new Date(e.updatedAt).toISOString() : null,
       source: e?.source || null,
       sessionId: sid ? sid[1] : null,
-      auto: {
-        lastAttempt: this.auto[alias]?.lastAttempt ? new Date(this.auto[alias].lastAttempt).toISOString() : null,
-        lastResult: this.auto[alias]?.lastResult || null,
-        lastSuccess: this.auto[alias]?.lastSuccess ? new Date(this.auto[alias].lastSuccess).toISOString() : null
-      }
+      auto: { lastAttempt: null, lastResult: null, lastSuccess: null }
     };
   }
 
   statusAll() {
     return Object.keys(this.channels).map(a => this.statusOf(a));
-  }
-
-  // ---------- Phase 4: background auto-refresh ----------
-  async autoRefresh(alias, { force = false } = {}) {
-    if (this.channels[alias]?.noToken) return { alias, skipped: true, reason: 'no token needed' };
-    const st = this.auto[alias] || (this.auto[alias] = {});
-    const e = this.store[alias];
-    const remaining = e ? e.expiresAt - Date.now() : -1;
-
-    if (!force) {
-      if (remaining > AUTO_REFRESH_BELOW_MS) return { alias, skipped: true, reason: 'token still valid' };
-      if (Date.now() - (st.lastAttempt || 0) < AUTO_RETRY_MS) return { alias, skipped: true, reason: 'retry backoff' };
-    }
-    st.lastAttempt = Date.now();
-
-    // Upstream doesn't know every alias (e.g. all30), so fall back to the other channels as token sources
-    const sources = [alias, ...Object.keys(this.channels).filter(a => a !== alias && !this.channels[a].noToken)];
-    let token = null;
-    let msg = 'no upstream source';
-    try {
-      for (const src of sources) {
-        const res = await fetch(`https://pbbcollab.com/api/live/mpd/${src}.mpd?srv=s1`, {
-          headers: { 'User-Agent': UA, 'Referer': 'https://pbbcollab.com/live' },
-          signal: AbortSignal.timeout(8000)
-        });
-        const body = await res.text();
-        if (res.ok) {
-          token = extractHdntl(body);
-          if (token) break;
-          msg = 'upstream manifest contained no hdntl token';
-          continue;
-        }
-        msg = `upstream HTTP ${res.status}`;
-        let offAir = false;
-        try {
-          const j = JSON.parse(body);
-          if (j.offAir) { offAir = true; msg = 'upstream off-air (cams air 12:00 NN – 6:00 PM PHT)'; }
-          else if (j.message || j.error) msg = j.message || j.error;
-        } catch (_) {}
-        if (offAir) break; // off-air applies to every channel
-      }
-
-      if (!token) {
-        st.lastResult = msg;
-        return { alias, ok: false, message: msg };
-      }
-      const exp = parseExp(token);
-      if (e && exp && exp <= e.expiresAt && remaining > 0) {
-        st.lastResult = 'upstream token is not newer than current';
-        return { alias, ok: false, message: st.lastResult };
-      }
-
-      const check = await this.validate(alias, token);
-      if (!check.ok) {
-        st.lastResult = `upstream token rejected by Akamai (${check.message})`;
-        return { alias, ok: false, message: st.lastResult };
-      }
-
-      // A path-wide token (acl=/*) works for every camera, so share it like a manual "apply to all"
-      const targets = /acl=(%2f|\/)\*/i.test(token)
-        ? Object.keys(this.channels).filter(a => !this.channels[a].noToken && !((this.store[a]?.expiresAt || 0) >= exp))
-        : [alias];
-      for (const a of targets) {
-        this.set(a, token, 'auto:pbbcollab');
-        if (this.auto[a]) { this.auto[a].lastResult = 'refreshed'; this.auto[a].lastSuccess = Date.now(); }
-      }
-      st.lastResult = 'refreshed';
-      st.lastSuccess = Date.now();
-      console.log(`[tokens] Auto-refreshed ${targets.join(', ')} token, valid until ${new Date(exp).toISOString()}`);
-      return { alias, ok: true, updatedAliases: targets, expiresAt: exp ? new Date(exp).toISOString() : null };
-    } catch (err) {
-      st.lastResult = `error: ${err.message}`;
-      return { alias, ok: false, message: st.lastResult };
-    }
-  }
-
-  async autoRefreshAll(opts = {}) {
-    const out = [];
-    for (const alias of Object.keys(this.channels)) out.push(await this.autoRefresh(alias, opts));
-    return out;
-  }
-
-  startAuto() {
-    if (this.timer) return;
-    const tick = () => this.autoRefreshAll().catch(e => console.error('[tokens] auto tick failed:', e.message));
-    setTimeout(tick, 5000);
-    this.timer = setInterval(tick, AUTO_CHECK_MS);
-    if (this.timer.unref) this.timer.unref();
   }
 }
 

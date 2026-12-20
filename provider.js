@@ -8,7 +8,7 @@
  * - Eliminates Chromium DRM canvas zeroing (enables silent 1-click video recording)
  * - Multi-quality representation tuning (1080p, 720p, 480p, 360p)
  * - Cam 4 Init Sanitization: strips rogue text tracks & PlayReady PSSH
- * - Automatic Akamai Edge token discovery and rotation
+ * - Manual Akamai Edge token updates
  * - In-memory initialization segment caching
  * - HTTP Keep-Alive Connection Pooling
  */
@@ -127,58 +127,28 @@ class StreamProvider {
   }
 
   /**
-   * Phase 3: Manifest Engine with Dynamic Quality Selection & Sanitized ClearKey DRM
-   * Priority: Direct Akamai CDN live manifest (real-time edge without stale UTCTiming or Cloudflare proxies)
-   * Fallback: Upstream pbbcollab.com proxy
+   * Fetch manifests directly from Akamai. `srv` remains in the signature for
+   * compatibility with existing local manifest URLs and callers.
    */
   async getManifest(rawAlias, srv = 's1', maxQuality = null, noAudio = false) {
     const alias = this.normalizeAlias(rawAlias);
     const channel = AKAMAI_CHANNELS[alias];
 
-    // 1. Try Direct from Akamai first (params come from the persistent token store unless channel is open/noToken)
     const manifestParams = channel && channel.noToken ? null : this.tokens.getParams(alias);
-
-    if (channel && channel.baseUrl) {
-      try {
-        const directAkamaiUrl = manifestParams ? `${channel.baseUrl}manifest.mpd?${manifestParams}` : `${channel.baseUrl}manifest.mpd`;
-        const akamaiRes = await fetch(directAkamaiUrl, {
-          headers: this.tokens.getHeaders(alias),
-          signal: AbortSignal.timeout(6000)
-        });
-
-        if (akamaiRes.ok) {
-          const directXml = await akamaiRes.text();
-          return this.rewriteManifest(directXml, alias, maxQuality, noAudio);
-        }
-      } catch (akamaiErr) {
-        console.warn(`[manifest] Direct Akamai fetch failed for ${alias}, falling back to pbbcollab:`, akamaiErr.message);
-      }
-    }
-
-    // 2. Fallback to pbbcollab.com proxy if direct Akamai fails
-    const s = this.normalizeServer(srv);
-    const upstreamUrl = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${s}`;
-    const res = await fetch(upstreamUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': 'https://pbbcollab.com/live'
-      },
-      signal: AbortSignal.timeout(5000)
+    const directAkamaiUrl = manifestParams
+      ? `${channel.baseUrl}manifest.mpd?${manifestParams}`
+      : `${channel.baseUrl}manifest.mpd`;
+    const akamaiRes = await fetch(directAkamaiUrl, {
+      headers: this.tokens.getHeaders(alias),
+      signal: AbortSignal.timeout(6000)
     });
 
-    if (!res.ok) {
-      throw new Error(`Upstream manifest returned HTTP ${res.status}`);
+    if (!akamaiRes.ok) {
+      throw new Error(`Akamai manifest returned HTTP ${akamaiRes.status}`);
     }
 
-    const xml = await res.text();
-
-    // Extract Akamai token (hdntl=...) if tokenStore does not already have an unexpired token
-    const tokenMatch = xml.match(/(hdntl=[^"&\s]+)/);
-    if (tokenMatch && (!this.tokenStore[alias]?.token || Date.now() > this.tokenStore[alias]?.expiresAt)) {
-      try { this.tokens.set(alias, tokenMatch[1], 'auto:pbbcollab-fallback'); } catch (_) {}
-    }
-
-    return this.rewriteManifest(xml, alias, maxQuality, noAudio);
+    const directXml = await akamaiRes.text();
+    return this.rewriteManifest(directXml, alias, maxQuality, noAudio);
   }
 
   rewriteManifest(xml, alias, maxQuality, noAudio = false) {

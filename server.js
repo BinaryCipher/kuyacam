@@ -222,11 +222,12 @@ async function handleTokens(req, res, pathname) {
     }
   }
 
-  // POST /api/tokens/refresh -> Phase 4 manual trigger of auto-refresh
+  // Keep the old endpoint explicit for clients that still attempt auto-refresh.
   if (pathname === '/api/tokens/refresh') {
-    const alias = body.alias ? provider.normalizeAlias(body.alias) : null;
-    const results = alias ? [await tm.autoRefresh(alias, { force: true })] : await tm.autoRefreshAll({ force: true });
-    return sendJson(res, 200, { success: true, results, tokens: tm.statusAll() });
+    return sendJson(res, 410, {
+      success: false,
+      error: 'Automatic token refresh is unavailable. Paste a fresh command or token in the Tokens panel.'
+    });
   }
 
   return sendJson(res, 404, { success: false, error: 'Unknown token route' });
@@ -425,6 +426,4 @@ server.listen(PORT, '0.0.0.0', () => {
   provider.tokens.statusAll().forEach(t => {
     console.log(` 🔑 ${t.alias.padEnd(5)} ${t.status.padEnd(9)} expires ${t.expiresAt || '—'} (${t.source || 'none'})`);
   });
-  // Phase 4: background token auto-refresh (pbbcollab upstream, on-air hours only)
-  provider.tokens.startAuto();
 });

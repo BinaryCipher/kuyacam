@@ -21,7 +21,7 @@ Kuya Cam connects directly to the broadcast source on Akamai CDN (`absp-live.aka
                 ▼
 ┌────────────────────────────────┐
 │     Local Kuya Cam Relay       │  ◄── In-Place PSSH Box Neutralization
-│   (Node.js Core · server.js)   │  ◄── Automatic Akamai Token Rotation
+│   (Node.js Core · server.js)   │  ◄── Manual Akamai Token Updates
 └───────────────┬────────────────┘  ◄── In-Memory Segment Cache
                 │ Clean W3C ClearKey DASH
                 ▼
@@ -33,11 +33,12 @@ Kuya Cam connects directly to the broadcast source on Akamai CDN (`absp-live.aka
 
 ### Key Technical Innovations
 1. **Direct Akamai CDN Chunk Relay**: Media chunks stream straight from Akamai with persistent HTTP Keep-Alive socket pooling (`maxSockets: 64`), achieving **<25ms chunk delivery latency**.
-2. **Dynamic Akamai Token Rotation**: Automatically discovers and refreshes signed Akamai Edge security tokens (`hdntl=...`) without dropping active video frames.
-3. **In-Place PSSH Neutralization**: Cam 4 (MAIN LIVE) media segments contain an oversized 696-byte PlayReady PSSH box inside `moof` that crashes browser MP4 parsers. Kuya Cam neutralizes this in-place by converting `"pssh"` to a standard `"free"` padding atom in microseconds without altering byte alignment, allowing clean W3C ClearKey decoding.
-4. **Phantom Tier Filtering**: Filters out broken/unhosted upstream 480p representations to prevent ABR startup stalls.
-5. **Real-Time Stream Health Telemetry**: Live per-camera buffer cushion monitoring (`4.0s - 7.0s buf`), bitrate telemetry (`4.1 Mbps`), dropped frame tracking, and system-wide health indicator (`● 4/4 LIVE`).
-6. **Web Audio Compressor & Boost**: Real-time dynamic audio compressor soft-limiter with 1x, 3x, 6x, and 10x volume boost.
+2. **Direct Akamai Manifests**: The local relay fetches manifests and media directly from Akamai. No pbbcollab.com runtime requests or proxy fallback are used.
+3. **Manual Akamai Token Updates**: Paste a current N_m3u8DL-RE command, manifest URL, or `hdntl=...` token in the dashboard when a token expires.
+4. **In-Place PSSH Neutralization**: Cam 4 (MAIN LIVE) media segments contain an oversized 696-byte PlayReady PSSH box inside `moof` that crashes browser MP4 parsers. Kuya Cam neutralizes this in-place by converting `"pssh"` to a standard `"free"` padding atom in microseconds without altering byte alignment, allowing clean W3C ClearKey decoding.
+5. **Phantom Tier Filtering**: Filters out broken/unhosted upstream 480p representations to prevent ABR startup stalls.
+6. **Real-Time Stream Health Telemetry**: Live per-camera buffer cushion monitoring (`4.0s - 7.0s buf`), bitrate telemetry (`4.1 Mbps`), dropped frame tracking, and system-wide health indicator (`● 4/4 LIVE`).
+7. **Web Audio Compressor & Boost**: Real-time dynamic audio compressor soft-limiter with 1x, 3x, 6x, and 10x volume boost.
 
 ---
 
@@ -78,9 +79,9 @@ npm start
 
 The server listens on port `3000` by default. Set the `PORT` environment variable to use another port. It binds to all network interfaces, so run it only on a trusted network and do not expose it directly to the public internet.
 
-Runtime tokens are stored in the local, git-ignored `tokens.json` file. Do not commit that file or paste signed stream URLs into public issues.
+The local server fetches manifests and media directly from Akamai; it does not use pbbcollab.com. Runtime tokens are stored in the local, git-ignored `tokens.json` file. Do not commit that file or paste signed stream URLs into public issues.
 
-On first use, open **🔑 Tokens** in the dashboard and paste a current N_m3u8DL-RE command, manifest URL, or `hdntl` token. A command's `User-Agent` header is used when present. Tokens expire; refresh them from the dashboard when needed.
+On first use, open **🔑 Tokens** in the dashboard and paste a current N_m3u8DL-RE command, manifest URL, or `hdntl` token. A command's `User-Agent` header is used when present. Tokens are not refreshed automatically; paste a fresh command/token and choose **Validate & Apply** when one expires.
 
 ### Tests
 
