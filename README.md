@@ -1,6 +1,6 @@
-# 🟡 Kuya Cam · 4-Camera Surveillance Monitor
+# 🟡 Kuya Cam · Multi-Camera Live Monitor
 
-A high-performance, CCTV-style multi-camera live monitoring dashboard. Features native, uncapped **1080p MPEG-DASH (`.mpd`)** playback with hardware-accelerated **W3C ClearKey DRM** decoding, zero external npm dependencies, and direct-from-CDN live chunk delivery.
+A CCTV-style dashboard for six live camera streams. It uses native Node.js server components, has no external npm dependencies, and relays MPEG-DASH (`.mpd`) media from the configured stream sources.
 
 ---
 
@@ -10,7 +10,7 @@ Kuya Cam connects directly to the broadcast source on Akamai CDN (`absp-live.aka
 
 ```
 ┌────────────────────────────────┐
-│   Broadcast Cameras (1 to 4)   │
+│   Broadcast Cameras (1 to 6)   │
 └───────────────┬────────────────┘
                 ▼
 ┌────────────────────────────────┐
@@ -49,23 +49,45 @@ Kuya Cam connects directly to the broadcast source on Akamai CDN (`absp-live.aka
 | **CAM 02** | Dining Area (Kitchen & Dining) | **1080p** | `ea6588d030c94ca89925ac0c49974430` | `3e6de4afee1eff8e14f9506b76ac9ee6` |
 | **CAM 03** | External Den (Garden & Pool) | **1080p** | `b750a40736a24e60b5a4f256208b92c5` | `af07292597f692726dcac2bd297ddf8e` |
 | **CAM 04** | Main Live (24/7 Broadcast) | **1080p** | `1044e7ece2d741bcafe80d8613da104f` | `f5e17f169ff05ea40c5d3f065f523942` |
+| **CAM 05** | All Access 3.0 | **1080p** | `b75e0a8315d0499b834c00a3d5b91935` | `39876c3c4f32a11dee56078febbb67dd` |
+| **CAM 06** | House Talk | **1080p** | `b75e0a8315d0499b834c00a3d5b91935` | `39876c3c4f32a11dee56078febbb67dd` |
 
 ---
 
 ## 🚀 Quickstart
 
-Kuya Cam has **zero external npm dependencies**—it runs on native Node.js core modules.
+### Requirements
+
+- **Node.js 18 or newer** (an active LTS release is recommended). `npm` is included with the Node.js installer.
+- A modern browser with Media Source Extensions support.
+- Internet access to the configured stream sources and the player libraries loaded from their CDNs.
+
+The server has no external npm package dependencies, so `npm install` is not required.
 
 ```bash
-# 1. Clone or navigate to the repository
-cd d:\kuyacam
+# Clone the repository, then enter its directory
+git clone https://github.com/BinaryCipher/kuyacam.git
+cd kuyacam
 
-# 2. Start the local streaming server
+# Confirm Node.js and start the server
+node --version
 npm start
-# or: node server.js
 
-# 3. Open in your browser
-# http://localhost:3000
+# Open http://localhost:3000 in a browser
+```
+
+The server listens on port `3000` by default. Set the `PORT` environment variable to use another port. It binds to all network interfaces, so run it only on a trusted network and do not expose it directly to the public internet.
+
+Runtime tokens are stored in the local, git-ignored `tokens.json` file. Do not commit that file or paste signed stream URLs into public issues.
+
+On first use, open **🔑 Tokens** in the dashboard and paste a current N_m3u8DL-RE command, manifest URL, or `hdntl` token. A command's `User-Agent` header is used when present. Tokens expire; refresh them from the dashboard when needed.
+
+### Tests
+
+Run the built-in Node.js tests with:
+
+```bash
+npm test
 ```
 
 ---
@@ -74,7 +96,7 @@ npm start
 
 | Action | Control / Shortcut |
 | :--- | :--- |
-| **Switch Main Camera** | Buttons `1` `2` `3` `4` in header or press Keys `1`–`4` |
+| **Switch Main Camera** | Camera buttons in the header or press Keys `1`–`6` |
 | **Focus Camera** | Click on any camera tile, or click the `FOCUS` button on hover bar |
 | **Toggle Layouts** | `Grid` (2x2), `Top` (Main on top), `Side` (Main on left), `2-Up`, `Single` |
 | **Resize Layout Splits** | Drag the vertical divider in **Side** layout or horizontal divider in **Top** layout |
@@ -91,12 +113,6 @@ npm start
 
 ---
 
-## 🛠️ Diagnostics & Verification
-
-Kuya Cam includes an isolated diagnostic utility for inspecting player attachment, buffer ranges, and box parsing:
-
-- **Cam 4 Shaka Diagnostic**: Open `http://localhost:3000/test_cam4.html` to inspect real-time Shaka player events, buffer ranges, readyStates, and frame demuxing.
-
 ---
 
 ## 📂 Project Structure
@@ -109,6 +125,6 @@ d:\kuyacam\
 ├── index.html         # CCTV surveillance dashboard UI
 ├── styles.css         # Dark surveillance theme, responsive grid & animations
 ├── config.js          # Default camera manifests & ClearKey credentials
-├── test_cam4.html     # Single-channel diagnostic test player
+├── test/              # Node.js tests
 └── package.json       # Node.js project manifest (zero dependencies)
 ```
