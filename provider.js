@@ -15,7 +15,7 @@
 
 const https = require('https');
 const crypto = require('crypto');
-const { TokenManager, AKAMAI_HEADERS } = require('./tokens');
+const { TokenManager } = require('./tokens');
 
 const AKAMAI_CHANNELS = {
   all: {
@@ -150,7 +150,7 @@ class StreamProvider {
       try {
         const directAkamaiUrl = manifestParams ? `${channel.baseUrl}manifest.mpd?${manifestParams}` : `${channel.baseUrl}manifest.mpd`;
         const akamaiRes = await fetch(directAkamaiUrl, {
-          headers: AKAMAI_HEADERS,
+          headers: this.tokens.getHeaders(alias),
           signal: AbortSignal.timeout(6000)
         });
 
@@ -262,7 +262,7 @@ class StreamProvider {
     const akamaiUrl = `${chan.baseUrl}${filename}${tokenQuery}`;
 
     return new Promise((resolve, reject) => {
-      const headers = { ...AKAMAI_HEADERS };
+      const headers = this.tokens.getHeaders(alias);
       if (rangeHeader) headers['Range'] = rangeHeader;
 
       const req = https.get(akamaiUrl, { agent: this.agent, headers }, (res) => {

@@ -1919,11 +1919,13 @@
         const keyNote = d.hasKey
           ? (cam && d.detected ? ` · ClearKey scoped to CAM ${cam.number}` : ' · ClearKey ignored (no single cam URL)')
           : '';
-        det.textContent = `✓ Will update ALL ${cams.length} cameras · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})${keyNote}`;
+        const uaNote = d.hasUserAgent ? ' · User-Agent from command' : '';
+        det.textContent = `✓ Will update ALL ${cams.length} cameras · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})${uaNote}${keyNote}`;
       } else {
         det.className = 'token-detect ' + (cam && validTime ? 'ok' : 'err');
         det.textContent = `${cam ? `✓ CAM ${cam.number} · ${cam.name}${d.detected ? ' (auto-detected)' : ''}` : '⚠ Camera not detected — choose one above'}`
           + ` · expires ${fmtPht(d.expiresAt)} (${fmtRemaining(ms)})`
+          + (d.hasUserAgent ? ' · User-Agent from command' : '')
           + (d.hasKey ? ' · ClearKey included' : '');
       }
     } catch (e) {

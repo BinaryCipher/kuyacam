@@ -31,6 +31,17 @@ function extractHdntl(str) {
   return m ? m[0] : null;
 }
 
+function extractUserAgent(str) {
+  const headers = /(?:^|\s)(?:-H|--header)\s+(?:"([^"]*)"|'([^']*)'|([^\s]+))/gi;
+  let match;
+  while ((match = headers.exec(String(str || '')))) {
+    const header = match[1] ?? match[2] ?? match[3] ?? '';
+    const userAgent = header.match(/^User-Agent\s*:\s*(.+)$/i);
+    if (userAgent) return userAgent[1].trim();
+  }
+  return null;
+}
+
 class TokenManager {
   /**
    * @param {object} channels AKAMAI_CHANNELS map (alias -> { name, baseUrl, kid, key })
@@ -114,9 +125,14 @@ class TokenManager {
     return e ? (e.params || e.token) : null;
   }
 
+  getHeaders(alias, userAgent = null) {
+    return { ...AKAMAI_HEADERS, 'User-Agent': userAgent || this.store[alias]?.userAgent || UA };
+  }
+
   set(alias, params, source) {
     const entry = this.makeEntry(params, source);
     if (!entry.token) throw new Error('No hdntl token found');
+    if (this.store[alias]?.userAgent) entry.userAgent = this.store[alias].userAgent;
     this.store[alias] = entry;
     this.save();
     this.onTokenChange(alias);
@@ -134,7 +150,7 @@ class TokenManager {
 
   /**
    * Accepts: full N_m3u8DL-RE command, Akamai manifest URL, a bare query string, or a bare hdntl token.
-   * Returns { alias, params, token, expiresAt, kid, key } (alias may be null if undetectable).
+   * Returns { alias, params, token, expiresAt, kid, key, userAgent } (alias may be null if undetectable).
    */
   parse(input, aliasHint = null) {
     const text = String(input || '').trim();
@@ -168,16 +184,17 @@ class TokenManager {
       token,
       expiresAt: parseExp(token),
       kid: keyMatch ? keyMatch[1].toLowerCase() : null,
-      key: keyMatch ? keyMatch[2].toLowerCase() : null
+      key: keyMatch ? keyMatch[2].toLowerCase() : null,
+      userAgent: extractUserAgent(text)
     };
   }
 
-  async validate(alias, params) {
+  async validate(alias, params, userAgent = null) {
     const ch = this.channels[alias];
     if (!ch) return { ok: false, status: 0, message: `Unknown channel: ${alias}` };
     try {
       const res = await fetch(`${ch.baseUrl}manifest.mpd?${params}`, {
-        headers: AKAMAI_HEADERS,
+        headers: this.getHeaders(alias, userAgent),
         signal: AbortSignal.timeout(8000)
       });
       const body = await res.text();
@@ -200,7 +217,7 @@ class TokenManager {
       throw new Error(`Token already expired at ${new Date(parsed.expiresAt).toISOString()}`);
     }
 
-    const check = await this.validate(validateAlias, parsed.params);
+    const check = await this.validate(validateAlias, parsed.params, parsed.userAgent);
     if (!check.ok && !force) {
       const message = check.status === 403
         ? `Akamai refused access for ${validateAlias} (HTTP 403). Open the matching feed in iWant and confirm it plays, then try a fresh full manifest URL for that feed.`
@@ -231,7 +248,12 @@ class TokenManager {
     const entry = this.makeEntry(parsed.params, source);
     if (!entry.token) throw new Error('No hdntl token found');
     for (const a of updatedAliases) {
-      this.store[a] = { ...entry };
+      this.store[a] = {
+        ...entry,
+        ...(parsed.userAgent || this.store[a]?.userAgent
+          ? { userAgent: parsed.userAgent || this.store[a].userAgent }
+          : {})
+      };
     }
     this.save();
     for (const a of updatedAliases) {
@@ -376,4 +398,4 @@ class TokenManager {
   }
 }
 
-module.exports = { TokenManager, parseExp, extractHdntl, AKAMAI_HEADERS };
+module.exports = { TokenManager, parseExp, extractHdntl, extractUserAgent, AKAMAI_HEADERS };

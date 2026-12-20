@@ -191,7 +191,7 @@ async function handleTokens(req, res, pathname) {
       return sendJson(res, 200, {
         success: true, alias: p.alias, detected: p.detected,
         expiresAt: p.expiresAt ? new Date(p.expiresAt).toISOString() : null,
-        hasKey: !!(p.kid && p.key), kid: p.kid
+        hasKey: !!(p.kid && p.key), kid: p.kid, hasUserAgent: !!p.userAgent
       });
     } catch (e) {
       return sendJson(res, 400, { success: false, error: e.message });
