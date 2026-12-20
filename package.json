@@ -1,7 +1,7 @@
 {
   "name": "kuyacam",
   "version": "2.0.0",
-  "description": "Kuya Cam · Multi-Cam Monitor powered by pbbcollab.live",
+  "description": "Kuya Cam · Multi-Camera Akamai Live Monitor",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

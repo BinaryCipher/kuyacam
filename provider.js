@@ -83,7 +83,7 @@ const ALIAS_MAP = {
 class StreamProvider {
   constructor() {
     // Akamai Edge tokens per channel — persisted in tokens.json (see tokens.js)
-    this.tokens = new TokenManager(AKAMAI_CHANNELS, {}, (alias, kid, key) => this.setChannelKey(alias, kid, key));
+    this.tokens = new TokenManager(AKAMAI_CHANNELS, (alias, kid, key) => this.setChannelKey(alias, kid, key));
     this.tokens.onTokenChange = (alias) => this.clearInitCache(alias);
     this.tokenStore = this.tokens.store;
 
@@ -121,64 +121,26 @@ class StreamProvider {
     return ALIAS_MAP[s] || 'all';
   }
 
-  normalizeServer(srv) {
-    const s = String(srv || 's1').toLowerCase();
-    return /^s[1-4]$/.test(s) ? s : 's1';
-  }
-
   /**
    * Phase 3: Manifest Engine with Dynamic Quality Selection & Sanitized ClearKey DRM
-   * Priority: Direct Akamai CDN live manifest (real-time edge without stale UTCTiming or Cloudflare proxies)
-   * Fallback: Upstream pbbcollab.com proxy
+   * Fetches live manifests directly from Akamai.
    */
-  async getManifest(rawAlias, srv = 's1', maxQuality = null, noAudio = false) {
+  async getManifest(rawAlias, maxQuality = null, noAudio = false) {
     const alias = this.normalizeAlias(rawAlias);
     const channel = AKAMAI_CHANNELS[alias];
+    if (!channel?.baseUrl) throw new Error(`Unknown channel: ${alias}`);
 
-    // 1. Try Direct from Akamai first (params come from the persistent token store unless channel is open/noToken)
-    const manifestParams = channel && channel.noToken ? null : this.tokens.getParams(alias);
-
-    if (channel && channel.baseUrl) {
-      try {
-        const directAkamaiUrl = manifestParams ? `${channel.baseUrl}manifest.mpd?${manifestParams}` : `${channel.baseUrl}manifest.mpd`;
-        const akamaiRes = await fetch(directAkamaiUrl, {
-          headers: this.tokens.getHeaders(alias),
-          signal: AbortSignal.timeout(6000)
-        });
-
-        if (akamaiRes.ok) {
-          const directXml = await akamaiRes.text();
-          return this.rewriteManifest(directXml, alias, maxQuality, noAudio);
-        }
-      } catch (akamaiErr) {
-        console.warn(`[manifest] Direct Akamai fetch failed for ${alias}, falling back to pbbcollab:`, akamaiErr.message);
-      }
-    }
-
-    // 2. Fallback to pbbcollab.com proxy if direct Akamai fails
-    const s = this.normalizeServer(srv);
-    const upstreamUrl = `https://pbbcollab.com/api/live/mpd/${alias}.mpd?srv=${s}`;
-    const res = await fetch(upstreamUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': 'https://pbbcollab.com/live'
-      },
-      signal: AbortSignal.timeout(5000)
+    const manifestParams = channel.noToken ? null : this.tokens.getParams(alias);
+    const manifestUrl = manifestParams
+      ? `${channel.baseUrl}manifest.mpd?${manifestParams}`
+      : `${channel.baseUrl}manifest.mpd`;
+    const res = await fetch(manifestUrl, {
+      headers: this.tokens.getHeaders(alias),
+      signal: AbortSignal.timeout(6000)
     });
 
-    if (!res.ok) {
-      throw new Error(`Upstream manifest returned HTTP ${res.status}`);
-    }
-
-    const xml = await res.text();
-
-    // Extract Akamai token (hdntl=...) if tokenStore does not already have an unexpired token
-    const tokenMatch = xml.match(/(hdntl=[^"&\s]+)/);
-    if (tokenMatch && (!this.tokenStore[alias]?.token || Date.now() > this.tokenStore[alias]?.expiresAt)) {
-      try { this.tokens.set(alias, tokenMatch[1], 'auto:pbbcollab-fallback'); } catch (_) {}
-    }
-
-    return this.rewriteManifest(xml, alias, maxQuality, noAudio);
+    if (!res.ok) throw new Error(`Akamai manifest returned HTTP ${res.status}`);
+    return this.rewriteManifest(await res.text(), alias, maxQuality, noAudio);
   }
 
   rewriteManifest(xml, alias, maxQuality, noAudio = false) {
@@ -246,7 +208,7 @@ class StreamProvider {
       // Ensure active Akamai token
       let tokenEntry = this.tokenStore[alias];
       if (!tokenEntry || !tokenEntry.token || Date.now() > tokenEntry.expiresAt) {
-        await this.getManifest(alias, 's1');
+        await this.getManifest(alias);
         tokenEntry = this.tokenStore[alias];
       }
       tokenQuery = tokenEntry?.token ? `?${tokenEntry.token}` : '';
@@ -261,7 +223,7 @@ class StreamProvider {
         // Handle token expiration: retry once with fresh manifest
         if (res.statusCode === 403) {
           res.resume();
-          this.getManifest(alias, 's1').then(() => {
+          this.getManifest(alias).then(() => {
             const retryQuery = this.tokenStore[alias]?.token ? `?${this.tokenStore[alias].token}` : '';
             const retryReq = https.get(`${chan.baseUrl}${filename}${retryQuery}`, { agent: this.agent, headers }, (retryRes) => {
               if (retryRes.statusCode >= 400) {

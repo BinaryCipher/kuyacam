@@ -21,7 +21,7 @@ Kuya Cam connects directly to the broadcast source on Akamai CDN (`absp-live.aka
                 ▼
 ┌────────────────────────────────┐
 │     Local Kuya Cam Relay       │  ◄── In-Place PSSH Box Neutralization
-│   (Node.js Core · server.js)   │  ◄── Automatic Akamai Token Rotation
+│   (Node.js Core · server.js)   │  ◄── Manual Akamai Token Management
 └───────────────┬────────────────┘  ◄── In-Memory Segment Cache
                 │ Clean W3C ClearKey DASH
                 ▼
@@ -33,10 +33,10 @@ Kuya Cam connects directly to the broadcast source on Akamai CDN (`absp-live.aka
 
 ### Key Technical Innovations
 1. **Direct Akamai CDN Chunk Relay**: Media chunks stream straight from Akamai with persistent HTTP Keep-Alive socket pooling (`maxSockets: 64`), achieving **<25ms chunk delivery latency**.
-2. **Dynamic Akamai Token Rotation**: Automatically discovers and refreshes signed Akamai Edge security tokens (`hdntl=...`) without dropping active video frames.
+2. **Akamai Token Management**: Paste a current signed Akamai token or N_m3u8DL-RE command in the Tokens panel. Tokens are stored locally and must be replaced manually when they expire.
 3. **In-Place PSSH Neutralization**: Cam 4 (MAIN LIVE) media segments contain an oversized 696-byte PlayReady PSSH box inside `moof` that crashes browser MP4 parsers. Kuya Cam neutralizes this in-place by converting `"pssh"` to a standard `"free"` padding atom in microseconds without altering byte alignment, allowing clean W3C ClearKey decoding.
 4. **Phantom Tier Filtering**: Filters out broken/unhosted upstream 480p representations to prevent ABR startup stalls.
-5. **Real-Time Stream Health Telemetry**: Live per-camera buffer cushion monitoring (`4.0s - 7.0s buf`), bitrate telemetry (`4.1 Mbps`), dropped frame tracking, and system-wide health indicator (`● 4/4 LIVE`).
+5. **Real-Time Stream Health Telemetry**: Live per-camera buffer cushion monitoring (`4.0s - 7.0s buf`), bitrate telemetry (`4.1 Mbps`), dropped frame tracking, and system-wide health indicator.
 6. **Web Audio Compressor & Boost**: Real-time dynamic audio compressor soft-limiter with 1x, 3x, 6x, and 10x volume boost.
 
 ---
