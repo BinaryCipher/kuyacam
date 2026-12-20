@@ -14,8 +14,11 @@
     solo: true,     // Solo audio: unmuting one camera mutes the others
     hideCam4: false,// Option to hide Cam 4 (legacy compatibility)
     hiddenCams: [], // Indices of hidden cameras, e.g. [1, 3]
-    globalBoost: 1.0// Audio boost multiplier: 1.0, 1.5, 2.0, 3.0
+    globalBoost: 1.0,// Audio boost multiplier: 1.0, 1.5, 2.0, 3.0
+    server: 's1'    // Active stream server: 's1', 's2', 's3', 's4'
   };
+
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || location.protocol === 'file:';
 
   const store = {
     getState() {
@@ -39,6 +42,12 @@
   const state = Object.assign({}, DEFAULT_STATE, store.getState() || {});
   if (!Array.isArray(state.hiddenCams)) {
     state.hiddenCams = state.hideCam4 ? [3] : [];
+  }
+  const urlSrv = new URLSearchParams(window.location.search).get('srv') || new URLSearchParams(window.location.search).get('server');
+  if (urlSrv && /^s[1-4]$/i.test(urlSrv)) {
+    state.server = urlSrv.toLowerCase();
+  } else if (!state.server || !/^s[1-4]$/.test(state.server)) {
+    state.server = 's1';
   }
   let cams = store.getCams() || JSON.parse(JSON.stringify(window.DEFAULT_CAMS));
   // Purge any removed cameras (such as cam-5 / task) from cached state
@@ -234,17 +243,38 @@
     }
   }
 
-  // Keep manifests on the local proxy so Akamai requests stay server-side.
+  // Resolve stream URL for camera and active server (s1 - s4)
   function resolveStreamUrl(rawUrl, index) {
     const aliases = ['all', 'din', 'ext', 'main', 'all30', 'talk'];
     const alias = (cams[index] && cams[index].alias) || aliases[index] || 'all';
-    const streamUrl = rawUrl || `/manifest/${alias}.mpd`;
-    try {
-      if (new URL(streamUrl, location.href).origin !== location.origin) return `/manifest/${alias}.mpd`;
-    } catch (e) {
-      return `/manifest/${alias}.mpd`;
+    let streamUrl = rawUrl || `/manifest/${alias}.mpd`;
+    if (streamUrl.indexOf('pbbcollab.com') !== -1 || streamUrl.indexOf('pbbcollab.live') !== -1 || streamUrl.indexOf('akamaized.net') !== -1) {
+      streamUrl = `/manifest/${alias}.mpd`;
+    }
+    const srv = state.server || 's1';
+    if (streamUrl.indexOf('srv=') === -1) {
+      streamUrl += (streamUrl.indexOf('?') === -1 ? '?' : '&') + `srv=${srv}`;
+    } else {
+      streamUrl = streamUrl.replace(/srv=s[1-4]/i, `srv=${srv}`);
     }
     return streamUrl;
+  }
+
+  async function setServer(srv) {
+    const clean = String(srv || '').toLowerCase();
+    if (!/^s[1-4]$/.test(clean)) return;
+    if (state.server === clean) return;
+    state.server = clean;
+    store.setState(state);
+    updateServerUI();
+    toast(`Switched to Server ${clean.toUpperCase()}`);
+    await reloadAllFeeds();
+  }
+
+  function updateServerUI() {
+    $$('#serverGrp button').forEach(b => {
+      b.classList.toggle('on', b.dataset.server === state.server);
+    });
   }
 
   // Build the 4 Camera Surveillance Tiles
@@ -350,11 +380,13 @@
         });
         player.attach(video);
       } else if (window.PBBStream) {
+        const aliases = ['all', 'din', 'ext', 'main'];
         const pbbCams = cams.map((c, i) => {
           const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
+          const alias = aliases[i] || 'all';
           return {
             id: i + 1,
-            alias: c.alias || 'all',
+            alias: alias,
             name: c.name,
             mpdUrl: resolveStreamUrl(c.url, i),
             keyId: c.kid || (defCam ? defCam.keyId : ''),
@@ -364,6 +396,8 @@
         player = new PBBStream({
           video,
           cameras: pbbCams,
+          useConfiguredManifest: isLocal,
+          server: state.server || 's1'
         });
       }
 
@@ -832,20 +866,24 @@
 
     try {
       if (window.PBBStream && p.player instanceof PBBStream) {
+        // Update PBBStream cameras config with active server
+        p.player.server = state.server || 's1';
         p.player.quality = state.videoQuality ?? fallbackQuality;
+        const aliases = ['all', 'din', 'ext', 'main'];
         p.player.cameras = cams.map((c, i) => {
           const defCam = (window.PBB_CAMERAS || []).find(d => d.id === i + 1);
           const isOldKey = c.key === "0c5ed4f9db9d4ee61bbc91b3a51ef8b5";
+          const alias = aliases[i] || 'all';
           return {
             id: i + 1,
-            alias: c.alias || 'all',
+            alias: alias,
             name: c.name,
             mpdUrl: resolveStreamUrl(c.url, i),
             keyId: (isOldKey || !c.kid) && defCam ? defCam.keyId : c.kid,
             key: (isOldKey || !c.key) && defCam ? defCam.key : c.key
           };
         });
-        await p.player.start(index + 1);
+        await p.player.start(index + 1, state.server || 's1');
         p.ready = true;
         p.err = false; p.fails = 0;
         if (loadingEl) loadingEl.classList.add('hidden');
@@ -870,7 +908,7 @@
           }
         }
 
-        // Load the stream through the local Akamai relay.
+        // Load MPEG-DASH (.mpd) or HLS with server option
         const targetUrl = resolveStreamUrl(cam.url, index);
         const isLocalDecrypted = targetUrl.startsWith('/') || targetUrl.includes('/manifest/');
 
@@ -1752,7 +1790,8 @@
   }
 
   // ==========================================================================
-  // Akamai Token Manager (manual updates and expiry countdowns). Backed by /api/tokens.
+  // Akamai Token Manager (Phase 2: in-app paste, Phase 3: expiry countdowns,
+  // Phase 4: trigger upstream auto-refresh). Backed by /api/tokens on server.js.
   // ==========================================================================
   const tokenUi = { list: [], canEdit: false, available: false, parseTimer: null };
 
@@ -1830,13 +1869,14 @@
       const isOpen = !!(t && t.noToken);
       const st = isOpen ? 'valid' : tokenState(t);
       const ms = t && t.expiresAt ? Date.parse(t.expiresAt) - Date.now() : null;
+      const auto = t && t.auto && t.auto.lastResult ? ` · auto: ${escapeHtml(t.auto.lastResult)}` : '';
       const item = document.createElement('div');
       item.className = `token-item tok-${st}`;
       item.innerHTML = `
         <span class="cam">CAM ${escapeHtml(cam.number)}</span>
         <span class="name">${escapeHtml(cam.name)} <span style="color:var(--dim)">(${escapeHtml(cam.alias)})</span></span>
         <span class="left">${isOpen ? 'OPEN' : (st === 'missing' ? 'NO TOKEN' : fmtRemaining(ms))}</span>
-        <span class="meta">${isOpen ? 'No expiring token required · ClearKey decrypted locally' : `Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}`}</span>
+        <span class="meta">${isOpen ? 'No expiring token required · ClearKey decrypted locally' : `Expires ${fmtPht(t && t.expiresAt)} · updated ${fmtPht(t && t.updatedAt)} · source: ${escapeHtml((t && t.source) || '—')}${auto}`}</span>
       `;
       list.appendChild(item);
     });
@@ -1941,11 +1981,32 @@
     }
   }
 
+  async function triggerAutoRefresh() {
+    const btn = $('#tokenAutoBtn');
+    btn.disabled = true;
+    setTokenMsg('Asking upstream for fresh tokens…');
+    try {
+      const res = await fetch('/api/tokens/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await res.json();
+      if (!d.success) throw new Error(d.error);
+      const ok = d.results.filter(r => r.ok);
+      ok.forEach(r => reloadCamsByAlias(r.alias));
+      const lines = d.results.map(r => `${r.alias}: ${r.ok ? '✓ refreshed' : (r.message || r.reason || 'no change')}`);
+      setTokenMsg(lines.join('\n'), ok.length ? 'ok' : 'err');
+      await fetchTokens();
+    } catch (e) {
+      setTokenMsg('✕ ' + e.message, 'err');
+    } finally {
+      btn.disabled = !tokenUi.canEdit;
+    }
+  }
+
   function openTokens() {
     populateTokenAliasSelect();
     renderTokenList();
     setTokenMsg(tokenUi.canEdit ? '' : 'Read-only: token updates are only allowed on the computer running server.js (localhost).', tokenUi.canEdit ? '' : 'err');
     $('#tokenApplyBtn').disabled = !tokenUi.canEdit;
+    $('#tokenAutoBtn').disabled = !tokenUi.canEdit;
     $('#tokenInput').disabled = !tokenUi.canEdit;
     $('#tokensModal').classList.remove('hidden');
     fetchTokens();
@@ -1960,6 +2021,7 @@
     $('#tokensBtn')?.addEventListener('click', openTokens);
     $('#closeTokensBtn')?.addEventListener('click', closeTokens);
     $('#tokenApplyBtn')?.addEventListener('click', applyToken);
+    $('#tokenAutoBtn')?.addEventListener('click', triggerAutoRefresh);
     $('#tokensModal')?.addEventListener('click', e => { if (e.target.id === 'tokensModal') closeTokens(); });
     const onInput = () => { clearTimeout(tokenUi.parseTimer); tokenUi.parseTimer = setTimeout(previewTokenInput, 250); };
     $('#tokenInput')?.addEventListener('input', onInput);
@@ -1967,7 +2029,7 @@
     $('#tokenInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) applyToken(); });
 
     fetchTokens();
-    setInterval(fetchTokens, 60000);       // refresh server token status
+    setInterval(fetchTokens, 60000);       // refresh server state (auto-refresh results)
     setInterval(renderTokenBadges, 30000); // smooth local countdown
   }
 

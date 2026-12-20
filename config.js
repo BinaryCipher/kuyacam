@@ -1,6 +1,6 @@
 /**
  * Kuya Cam · Default Client Configuration
- * Local MPEG-DASH manifest routes and ClearKey DRM configuration.
+ * Clean MPEG-DASH manifest proxy from pbbcollab.com with ClearKey DRM.
  */
 
 const DEFAULT_CAMS = [

@@ -45,7 +45,10 @@ function setCorsHeaders(res) {
   res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
 }
 
-/** Handle direct Akamai MPD manifest requests. */
+/**
+ * Handle MPD Manifest Requests:
+ * /manifest/:alias.mpd?srv=s1..s4
+ */
 async function handleManifest(req, res, parsedUrl) {
   setCorsHeaders(res);
   if (req.method === 'OPTIONS') {
@@ -61,18 +64,19 @@ async function handleManifest(req, res, parsedUrl) {
     if (match) rawId = match[1];
   }
   const alias = provider.normalizeAlias(rawId);
+  const srv = provider.normalizeServer(query.srv || query.server || 's1');
   const maxQuality = query.q || query.quality || null;
   const noAudio = query.audio === '0' || query.noaudio === '1';
 
   try {
-    const xml = await provider.getManifest(alias, maxQuality, noAudio);
+    const xml = await provider.getManifest(alias, srv, maxQuality, noAudio);
     res.writeHead(200, {
       'Content-Type': 'application/dash+xml; charset=utf-8',
       'Cache-Control': 'no-store, no-cache, must-revalidate'
     });
     res.end(xml);
   } catch (err) {
-    console.error(`[manifest] Error for ${alias}:`, err.message);
+    console.error(`[manifest] Error for ${alias} (${srv}):`, err.message);
     res.writeHead(502, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Manifest proxy error', message: err.message }));
   }
@@ -218,6 +222,13 @@ async function handleTokens(req, res, pathname) {
     }
   }
 
+  // POST /api/tokens/refresh -> Phase 4 manual trigger of auto-refresh
+  if (pathname === '/api/tokens/refresh') {
+    const alias = body.alias ? provider.normalizeAlias(body.alias) : null;
+    const results = alias ? [await tm.autoRefresh(alias, { force: true })] : await tm.autoRefreshAll({ force: true });
+    return sendJson(res, 200, { success: true, results, tokens: tm.statusAll() });
+  }
+
   return sendJson(res, 404, { success: false, error: 'Unknown token route' });
 }
 
@@ -240,7 +251,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // 1b. Token Manager (/api/tokens, /api/tokens/parse)
+  // 1b. Token Manager (/api/tokens, /api/tokens/parse, /api/tokens/refresh)
   if (pathname === '/api/tokens' || pathname.startsWith('/api/tokens/')) {
     handleTokens(req, res, pathname).catch(e => sendJson(res, 500, { success: false, error: e.message }));
     return;
@@ -414,4 +425,6 @@ server.listen(PORT, '0.0.0.0', () => {
   provider.tokens.statusAll().forEach(t => {
     console.log(` 🔑 ${t.alias.padEnd(5)} ${t.status.padEnd(9)} expires ${t.expiresAt || '—'} (${t.source || 'none'})`);
   });
+  // Phase 4: background token auto-refresh (pbbcollab upstream, on-air hours only)
+  provider.tokens.startAuto();
 });
